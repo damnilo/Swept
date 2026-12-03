@@ -1,4 +1,4 @@
-gcc compiler/src/Main.c -o swp
+gcc compiler/src/Swept.c -o swp
 
 Move-Item .\swp.exe "$HOME\bin\swp.exe" -Force
 
