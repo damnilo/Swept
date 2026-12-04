@@ -1,5 +1,6 @@
 
-typedef struct Span {
+typedef struct Span 
+{
     const char *file;
     int line;
     int col;

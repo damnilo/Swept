@@ -4,15 +4,18 @@
 #include <string.h>
 
 #include "Arena.h"
+#include "Diag.h"
 
-int main(int argc, char *argv[]) {
+int main(int argc, char *argv[]) 
+{
 
     Arena arena;
-    int status = 1;
+    Diag diag;
     arena_init(&arena);
+    diag.error_count = 0;
 
     if (argc < 2) {
-        fprintf(stderr, "Usage: swp <command> [route-to-file]\n\n");
+        diag_error(&diag, NULL, "Expected: 'compile' or 'run'");
         goto done;
     }
 
@@ -20,12 +23,12 @@ int main(int argc, char *argv[]) {
     {
 
         if (argc != 3) 
-        {
-            fprintf(stderr, "Usage: swp compile [route-to-file]\n");
+        {   
+            diag_error(&diag, NULL, "Expected: file route ending in .sw");
             goto done;
         } else 
         {
-            fprintf(stderr, "Error: compile not implemented yet\n");
+            diag_error(&diag, NULL, "Error: compile not implemented yet");
             goto done;
         }
 
@@ -33,22 +36,23 @@ int main(int argc, char *argv[]) {
     {
         if (argc != 3) 
         {
-            fprintf(stderr, "Usage: swp run [route-to-file]\n");
+            diag_error(&diag, NULL, "Expected: file route ending in .sw");
             goto done;
         } else 
         {
-            fprintf(stderr, "Error: run not implemented yet\n");
+            diag_error(&diag, NULL, "Error: run not implemented yet");
             goto done;
         }
     } else 
     {
-        fprintf(stderr, "Error: unrecognized command\n");
+        diag_error(&diag, NULL, "Expected: 'compile' or 'run'");
         goto done;
     }
 
-    status = 0;
-
 done:
     arena_free(&arena);
-    return status;
+    
+    if (diag.error_count > 0) return 1;
+
+    return 0;
 }

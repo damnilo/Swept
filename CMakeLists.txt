@@ -8,6 +8,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 add_executable(swp
     compiler/src/Swept.c
     compiler/src/Arena.c
+    compiler/src/Diag.c
 )
 
 target_include_directories(swp PRIVATE compiler/include)
