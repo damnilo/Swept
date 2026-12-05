@@ -9,6 +9,8 @@ add_executable(swp
     compiler/src/Swept.c
     compiler/src/Arena.c
     compiler/src/Diag.c
+    compiler/src/Span.c
+    compiler/src/Lexer.c
 )
 
 target_include_directories(swp PRIVATE compiler/include)
