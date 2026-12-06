@@ -17,6 +17,8 @@ typedef struct Lexer
     Arena *arena;
     Diag *diag;
     Token *tokens;
+    int fstring;
+    int fstring_expr;
 } Lexer;
 
 void lexer_init(Lexer *lex, const char *file, const char *src, size_t length, Arena *arena, Diag *diag);

@@ -20,7 +20,9 @@ static bool is_end(Lexer *lex);
 static Token make_token(Lexer *lex, TokenType type, int line, int col, size_t start);
 static Token number(Lexer *lex, size_t start, int line, int col);
 static Token string(Lexer *lex, size_t start, int line, int col);
+static Token fstring_piece(Lexer *lex);
 static Token identifier(Lexer *lex, size_t start, int line, int col);
+static bool consume_exponent(Lexer *lex);
 
 typedef struct Map {
     char key[50];
@@ -89,12 +91,18 @@ void lexer_init(
     lex->arena = arena;
     lex->diag = diag;
     lex->tokens = NULL;
+    lex->fstring = 0;
+    lex->fstring_expr = 0;
     fill_map();
 }
 
 Token lexer_next(Lexer *lex)
 {
     for (;;) {
+        if (lex->fstring && !lex->fstring_expr) {
+            return fstring_piece(lex);
+        }
+
         if (is_end(lex)) {
             return make_token(lex, TOK_EOF, lex->line, lex->col, lex->pos);
         }
@@ -114,13 +122,22 @@ Token lexer_next(Lexer *lex)
         case '(': return make_token(lex, L_PAREN, line, col, start);
         case ')': return make_token(lex, R_PAREN, line, col, start);
         case '{': return make_token(lex, L_BRACE, line, col, start);
-        case '}': return make_token(lex, R_BRACE, line, col, start);
+        case '}':
+            if (lex->fstring_expr) lex->fstring_expr = 0;
+            return make_token(lex, R_BRACE, line, col, start);
+        case '[': return make_token(lex, L_SQUARED, line, col, start);
+        case ']': return make_token(lex, R_SQUARED, line, col, start);
         case ',': return make_token(lex, COMMA, line, col, start);
         case '.': return make_token(lex, DOT, line, col, start);
-        case '-': return make_token(lex, MINUS, line, col, start);
+        case '-': 
+            if (match(lex, '>')) { return make_token(lex, ARROW, line, col, start); }
+            else { return make_token(lex, MINUS, line, col, start); }
         case '+': return make_token(lex, PLUS, line, col, start);
         case ';': return make_token(lex, SEMICOLON, line, col, start);
         case '*': return make_token(lex, STAR, line, col, start);
+        case '@': return make_token(lex, MATMUL, line, col, start);
+        case '%': return make_token(lex, MOD, line, col, start);
+        case ':': return make_token(lex, COLON, line, col, start);
         case '/':
             if (match(lex, '/')) {
                 while (!is_end(lex) && peek_char(lex) != '\n') next_char(lex);
@@ -222,19 +239,49 @@ static char peek_next(Lexer *lex)
     return lex->src[lex->pos + 1];
 }
 
+static bool consume_exponent(Lexer *lex)
+{
+    if (peek_char(lex) != 'e' && peek_char(lex) != 'E') return false;
+
+    size_t saved_pos = lex->pos;
+    int saved_line = lex->line;
+    int saved_col = lex->col;
+    next_char(lex);
+
+    if (peek_char(lex) == '+' || peek_char(lex) == '-') next_char(lex);
+
+    if (!is_digit(peek_char(lex))) {
+        lex->pos = saved_pos;
+        lex->line = saved_line;
+        lex->col = saved_col;
+        return false;
+    }
+
+    while (is_digit(peek_char(lex))) next_char(lex);
+    return true;
+}
+
 static Token number(Lexer *lex, size_t start, int line, int col)
 {
+    int is_float = 0;
+
     while (is_digit(peek_char(lex))) next_char(lex);
 
     if (peek_char(lex) == '.' && is_digit(peek_next(lex))) {
         next_char(lex);
-
+        is_float = 1;
         while (is_digit(peek_char(lex))) next_char(lex);
-
-        return make_token(lex, FLOAT, line, col, start);
     }
 
-    return make_token(lex, INT, line, col, start);
+    if (consume_exponent(lex)) is_float = 1;
+
+    if (is_alpha(peek_char(lex))) {
+        Span span = span_make(lex->file, lex->line, lex->col, 1);
+        diag_error(lex->diag, &span, "invalid number");
+        return make_token(lex, TOK_EOF, line, col, start);
+    }
+
+    return make_token(lex, is_float ? FLOAT : INT, line, col, start);
 }
 
 static Token string(Lexer *lex, size_t start, int line, int col)
@@ -253,9 +300,55 @@ static Token string(Lexer *lex, size_t start, int line, int col)
     return make_token(lex, STRING, line, col, start);
 }
 
+static Token fstring_piece(Lexer *lex)
+{
+    if (is_end(lex)) {
+        Span span = span_make(lex->file, lex->line, lex->col, 1);
+        diag_error(lex->diag, &span, "unterminated string");
+        lex->fstring = 0;
+        return make_token(lex, TOK_EOF, lex->line, lex->col, lex->pos);
+    }
+
+    size_t start = lex->pos;
+    int line = lex->line;
+    int col = lex->col;
+    char c = peek_char(lex);
+
+    if (c == '"') {
+        next_char(lex);
+        lex->fstring = 0;
+        return make_token(lex, FSTRING_END, line, col, start);
+    }
+
+    if (c == '{') {
+        next_char(lex);
+        lex->fstring_expr = 1;
+        return make_token(lex, L_BRACE, line, col, start);
+    }
+
+    while (!is_end(lex) && peek_char(lex) != '"' && peek_char(lex) != '{') {
+        next_char(lex);
+    }
+
+    if (is_end(lex)) {
+        Span span = span_make(lex->file, line, col, 1);
+        diag_error(lex->diag, &span, "unterminated string");
+        lex->fstring = 0;
+        return make_token(lex, TOK_EOF, line, col, start);
+    }
+
+    return make_token(lex, FSTRING_TEXT, line, col, start);
+}
+
 static Token identifier(Lexer *lex, size_t start, int line, int col)
 {
     while (is_alpha_numeric(peek_char(lex))) next_char(lex);
+
+    if (lex->pos - start == 1 && lex->src[start] == 'f' && peek_char(lex) == '"') {
+        next_char(lex);
+        lex->fstring = 1;
+        return make_token(lex, FSTRING_START, line, col, start);
+    }
 
     TokenType type = IDENTIFIER;
     get_value(lex->src + start, lex->pos - start, &type);
