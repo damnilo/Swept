@@ -62,6 +62,8 @@ static int get_value(const char *key, size_t len, TokenType *out)
 
 static void fill_map(void)
 {
+    if (map_size > 0) return;
+
     put("else", ELSE);
     put("func", FUNC);
     put("for", FOR);
@@ -75,6 +77,12 @@ static void fill_map(void)
     put("shape", SHAPE);
     put("model", MODEL);
     put("include", INCLUDE);
+    put("class", CLASS);
+    put("this", THIS);
+    put("super", SUPER);
+    put("true", TRUE);
+    put("false", FALSE);
+    put("null", TOK_NULL);
 }
 
 void lexer_init(
