@@ -1,0 +1,38 @@
+
+#ifndef SWEPT_TOKEN_H
+#define SWEPT_TOKEN_H
+
+#include "Span.h"
+
+
+typedef enum TokenType 
+{
+
+    L_PAREN, R_PAREN, L_BRACE, R_BRACE, L_SQUARED, R_SQUARED,
+    COMMA, DOT, MINUS, PLUS, SEMICOLON, SLASH, STAR, MATMUL, MOD,
+    COLON, COMMENT, ML_COMMENT, ARROW,
+
+    BANG, BANG_EQUAL,
+    EQUAL, EQUAL_EQUAL,
+    LESS, LESS_EQUAL,
+    GREATER, GREATER_EQUAL,
+
+    IDENTIFIER, STRING, FSTRING_START, FSTRING_TEXT, FSTRING_END,
+    CHAR, FLOAT, INT,
+
+    AND, CLASS, ELSE, FALSE, FUNC, FOR, IF, TOK_NULL, OR,
+    RETURN, SUPER, THIS, TRUE, LET, WHILE, FOR_EACH,
+    CONST, IN, SHAPE, MODEL, INCLUDE,
+
+    TOK_EOF
+
+} TokenType;
+
+typedef struct Token 
+{
+    TokenType type;
+    const char *text;
+    Span span;
+} Token;
+
+#endif

@@ -1,4 +1,7 @@
 
+#ifndef SWEPT_DIAG_H
+#define SWEPT_DIAG_H
+
 #include "Arena.h"
 #include "Span.h"
 
@@ -9,4 +12,6 @@ typedef struct Diag
 
 
 void diag_error(Diag *diag, const Span *span, const char *text, ...);
+
+#endif
 
