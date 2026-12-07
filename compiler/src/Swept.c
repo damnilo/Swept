@@ -6,6 +6,7 @@
 #include "Diag.h"
 #include "Lexer.h"
 #include "TokenName.h"
+#include "Parser.h"
 
 static char *read_file(Arena *arena, Diag *diag, const char *path, size_t *out_len)
 {
@@ -50,6 +51,11 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
     size_t length = 0;
     char *src = read_file(arena, diag, path, &length);
     Lexer lex;
+    int count = 0;
+    int i;
+    Token *tokens;
+    Parser parser;
+    Expr *expr;
 
     if (src == NULL) return;
 
@@ -57,6 +63,7 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
 
     for (;;) {
         Token tok = lexer_next(&lex);
+        ++count;
 
         if (diag->error_count > 0 || tok.type == TOK_EOF) break;
 
@@ -64,6 +71,28 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
         fwrite(tok.text, 1, (size_t)tok.span.len, stdout);
         fputc('\n', stdout);
     }
+
+    if (diag->error_count > 0) return;
+
+    lexer_init(&lex, path, src, length, arena, diag);
+    tokens = arena_alloc(arena, (size_t)count * sizeof(Token));
+
+    for (i = 0; i < count; ++i) {
+        tokens[i] = lexer_next(&lex);
+    }
+
+    parser.curr = 0;
+    parser.tokens = tokens;
+    parser.diag = diag;
+
+    expr = parse_or(&parser);
+    if (expr == NULL) return;
+
+    if (parser.tokens[parser.curr].type != TOK_EOF) {
+        Token tok = parser.tokens[parser.curr];
+
+        diag_error(diag, &tok.span, "unexpected token");
+    } 
 }
 
 int main(int argc, char *argv[])
