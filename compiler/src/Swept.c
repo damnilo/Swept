@@ -7,6 +7,7 @@
 #include "Lexer.h"
 #include "TokenName.h"
 #include "Parser.h"
+#include "Statements.h"
 
 static char *read_file(Arena *arena, Diag *diag, const char *path, size_t *out_len)
 {
@@ -55,7 +56,8 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
     int i;
     Token *tokens;
     Parser parser;
-    Expr *expr;
+    diag->src = src;
+    diag->src_len = length;
 
     if (src == NULL) return;
 
@@ -84,9 +86,10 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
     parser.curr = 0;
     parser.tokens = tokens;
     parser.diag = diag;
+    parser.arena = arena;
 
-    expr = parse_or(&parser);
-    if (expr == NULL) return;
+    parse_program(&parser);
+    if(diag->error_count > 0) return;
 
     if (parser.tokens[parser.curr].type != TOK_EOF) {
         Token tok = parser.tokens[parser.curr];
@@ -99,6 +102,8 @@ int main(int argc, char *argv[])
 {
     Arena arena;
     Diag diag;
+    diag.src = NULL;
+    diag.src_len = 0;
 
     arena_init(&arena);
     diag.error_count = 0;
