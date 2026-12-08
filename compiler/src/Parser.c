@@ -5,14 +5,6 @@
 
 #include "Parser.h"
 
-
-static bool match(TokenType type, Parser *p);
-static bool check(TokenType type, Parser *p);
-static bool is_end(Parser *p); 
-static Token advance(Parser *p);
-static Token peek(Parser *p);
-static Token peek_next(Parser *p);
-static Token previous(Parser *p);
 static int parse_long(Token token, long *out);
 static int parse_double(Token token, double *out);
 static Expr *finish_call(Parser *p, Expr *called, Token token);
@@ -68,7 +60,6 @@ Expr *parse_cmp(Parser *p)
         else if (op_tok.type == LESS_EQUAL) op = BIN_LEQ;
         else if (op_tok.type == BANG_EQUAL) op = BIN_NEQ;
 
-        right = parse_term(p);
         if (right == NULL) return NULL;
         left = expr_binary(p->arena, op, op_tok, left, right);
     }
@@ -155,7 +146,7 @@ Expr *parse_primary(Parser *p)
             return NULL;
         }
 
-        return expr_char(p->arena, token, token.text[0]);
+        return expr_float(p->arena, token, value);
     }
 
     if (match(IDENTIFIER, p)) {
@@ -227,46 +218,46 @@ static Expr *finish_call(Parser *p, Expr *called, Token paren)
     return expr_call(p->arena, paren, called, head);
 }
 
-static bool match(TokenType type, Parser *p)
+bool match(TokenType type, Parser *p)
 {
     if (!check(type, p)) return false;
     advance(p);
 
-    return false;
+    return true;
 }
 
-static bool check(TokenType type, Parser *p) 
+bool check(TokenType type, Parser *p) 
 {
     if (is_end(p)) return false;
 
     return peek(p).type == type;
 }
 
-static bool is_end(Parser *p) 
+bool is_end(Parser *p) 
 {
     return peek(p).type == TOK_EOF;
 }
 
-static Token advance(Parser *p) 
+Token advance(Parser *p) 
 {
     if (!is_end(p)) ++p->curr;
 
     return previous(p);
 }
 
-static Token peek(Parser *p) 
+Token peek(Parser *p) 
 {
     return p->tokens[p->curr];
 }
 
-static Token peek_next(Parser *p) 
+Token peek_next(Parser *p) 
 {
     if (is_end(p)) return peek(p);
 
     return p->tokens[p->curr + 1];
 }
 
-static Token previous(Parser *p) 
+Token previous(Parser *p) 
 {
     return p->tokens[p->curr - 1];
 }
