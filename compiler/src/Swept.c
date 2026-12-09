@@ -8,6 +8,7 @@
 #include "TokenName.h"
 #include "Parser.h"
 #include "Statements.h"
+#include "Resolve.h"
 
 static char *read_file(Arena *arena, Diag *diag, const char *path, size_t *out_len)
 {
@@ -88,14 +89,17 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
     parser.diag = diag;
     parser.arena = arena;
 
-    parse_program(&parser);
+	Stmt *program = parse_program(&parser);
     if(diag->error_count > 0) return;
 
     if (parser.tokens[parser.curr].type != TOK_EOF) {
         Token tok = parser.tokens[parser.curr];
 
         diag_error(diag, &tok.span, "unexpected token");
+		return;
     } 
+
+	resolve_program(program, arena, diag);
 }
 
 int main(int argc, char *argv[])
