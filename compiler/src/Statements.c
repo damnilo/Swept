@@ -1,4 +1,3 @@
-
 #include "Statements.h"
 
 
@@ -26,7 +25,7 @@ Stmt *parse_program(Parser *p)
     return head;
 }
 
-static Stmt *new_stmt(Parser *p, StmtType type, Span span) 
+static Stmt *new_stmt(Parser *p, StmtType type, Span span)
 {
     Stmt *stmt = arena_alloc(p->arena, sizeof(*stmt));
     stmt->type = type;
@@ -43,7 +42,7 @@ static Stmt *parse_stmt(Parser *p)
         advance(p);
 
         return parse_print(p);
-    } 
+    }
     if (check(IDENTIFIER, p) && peek_next(p).type == EQUAL) {
         advance(p);
 
@@ -59,23 +58,33 @@ static Stmt *parse_stmt(Parser *p)
 static Stmt *parse_let(Parser *p)
 {
     Token keyword = previous(p);
+    Name *head = NULL;
+    Name **tail = &head;
     Stmt *stmt;
-    Token name;
+    Expr *value;
 
-    if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+    do {
+        Name *name;
 
-    name = previous(p);
+        if (!expect(p, IDENTIFIER, "expected name")) return NULL;
 
-    if (!expect(p, EQUAL, "expected '='")) return NULL; ;
+        name = arena_alloc(p->arena, sizeof(*name));
+        name->token = previous(p);
 
-    Expr *value = parse_or(p);
+        *tail = name;
+        tail = &name->next;
+    } while (match(COMMA, p));
+
+    if (!expect(p, EQUAL, "expected '='")) return NULL;
+
+    value = parse_or(p);
     if (value == NULL) return NULL;
 
     if (!expect(p, SEMICOLON, "expected ';'")) return NULL;
 
     stmt = new_stmt(p, STMT_LET, keyword.span);
     stmt->as.let.is_const = keyword.type == CONST ? 1 : 0;
-    stmt->as.let.token = name;
+    stmt->as.let.names = head;
     stmt->as.let.value = value;
 
     return stmt;
@@ -113,7 +122,7 @@ static Stmt *parse_print(Parser *p)
 
     Expr *value = parse_or(p);
     if (value == NULL) return NULL;
-    
+
     if (!expect(p, R_PAREN, "expected ')'")) return NULL;
     if (!expect(p, SEMICOLON, "expected ';'")) return NULL;
 
@@ -152,12 +161,12 @@ static bool expect(Parser *p, TokenType type, const char *text)
     }
 
     advance(p);
-    return true; 
+    return true;
 }
 
 static bool token_is(Token token, const char *text)
 {
     size_t len = strlen(text);
-    
+
     return token.span.len == (int)len && memcmp(token.text, text, len) == 0;
 }
