@@ -7,6 +7,7 @@
 
 static int parse_long(Token token, long *out);
 static int parse_double(Token token, double *out);
+static int parse_char(Token token, char *out);
 static Expr *finish_call(Parser *p, Expr *called, Token token);
 
 Expr *parse_or(Parser *p)
@@ -15,11 +16,11 @@ Expr *parse_or(Parser *p)
     if (left == NULL) return NULL;
 
     while (match(OR, p)) {
-        Token op_tok = previous(p);
-        Expr *right = parse_and(p);
+	Token op_tok = previous(p);
+	Expr *right = parse_and(p);
 
-        if (right == NULL) return NULL;
-        left = expr_binary(p->arena, BIN_OR, op_tok, left, right);
+	if (right == NULL) return NULL;
+	left = expr_binary(p->arena, BIN_OR, op_tok, left, right);
     }
 
     return left;
@@ -31,11 +32,11 @@ Expr *parse_and(Parser *p)
     if (left == NULL) return NULL;
 
     while (match(AND, p)) {
-        Token op_tok = previous(p);
-        Expr *right = parse_cmp(p);
+	Token op_tok = previous(p);
+	Expr *right = parse_cmp(p);
 
-        if (right == NULL) return NULL;
-        left = expr_binary(p->arena, BIN_AND, op_tok, left, right);
+	if (right == NULL) return NULL;
+	left = expr_binary(p->arena, BIN_AND, op_tok, left, right);
     }
 
     return left;
@@ -47,21 +48,21 @@ Expr *parse_cmp(Parser *p)
     if (left == NULL) return left;
 
     while (match(GREATER, p) || match(GREATER_EQUAL, p) 
-            ||  match(LESS, p) || match(LESS_EQUAL, p)
-            || match(EQUAL_EQUAL, p) || match(BANG_EQUAL, p)) {
+	    ||  match(LESS, p) || match(LESS_EQUAL, p)
+	    || match(EQUAL_EQUAL, p) || match(BANG_EQUAL, p)) {
 
-        Token op_tok = previous(p);
-        BinaryOp op = BIN_EQ;
-        Expr *right = parse_term(p);
+	Token op_tok = previous(p);
+	BinaryOp op = BIN_EQ;
+	Expr *right = parse_term(p);
 
-        if (op_tok.type == GREATER) op = BIN_GT;
-        else if (op_tok.type == GREATER_EQUAL) op = BIN_GEQ;
-        else if (op_tok.type == LESS) op = BIN_LT;
-        else if (op_tok.type == LESS_EQUAL) op = BIN_LEQ;
-        else if (op_tok.type == BANG_EQUAL) op = BIN_NEQ;
+	if (op_tok.type == GREATER) op = BIN_GT;
+	else if (op_tok.type == GREATER_EQUAL) op = BIN_GEQ;
+	else if (op_tok.type == LESS) op = BIN_LT;
+	else if (op_tok.type == LESS_EQUAL) op = BIN_LEQ;
+	else if (op_tok.type == BANG_EQUAL) op = BIN_NEQ;
 
-        if (right == NULL) return NULL;
-        left = expr_binary(p->arena, op, op_tok, left, right);
+	if (right == NULL) return NULL;
+	left = expr_binary(p->arena, op, op_tok, left, right);
     }
 
     return left;
@@ -73,12 +74,12 @@ Expr *parse_term(Parser *p)
     if (left == NULL) return NULL;
 
     while (match(MINUS, p) || match(PLUS, p)) {
-        Token op_tok = previous(p);
-        BinaryOp op = op_tok.type == PLUS ? BIN_ADD : BIN_SUB;
-        Expr *right = parse_factor(p);
+	Token op_tok = previous(p);
+	BinaryOp op = op_tok.type == PLUS ? BIN_ADD : BIN_SUB;
+	Expr *right = parse_factor(p);
 
-        if (right == NULL) return NULL;
-        left = expr_binary(p->arena, op, op_tok, left, right);
+	if (right == NULL) return NULL;
+	left = expr_binary(p->arena, op, op_tok, left, right);
     }
 
     return left;
@@ -90,16 +91,16 @@ Expr *parse_factor(Parser *p)
     if (left == NULL) return NULL;
 
     while (match(STAR, p) || match(SLASH, p) || match(MOD, p)) {
-        Token op_tok = previous(p);
-        BinaryOp op = BIN_MUL;
+	Token op_tok = previous(p);
+	BinaryOp op = BIN_MUL;
 
-        if (op_tok.type == SLASH) op = BIN_DIV;
-        else if (op_tok.type == MOD) op = BIN_MOD;
+	if (op_tok.type == SLASH) op = BIN_DIV;
+	else if (op_tok.type == MOD) op = BIN_MOD;
 
-        Expr *right = parse_unary(p);
+	Expr *right = parse_unary(p);
 
-        if (right == NULL) return NULL;
-        left = expr_binary(p->arena, op, op_tok, left, right);
+	if (right == NULL) return NULL;
+	left = expr_binary(p->arena, op, op_tok, left, right);
     }
 
     return left;
@@ -108,12 +109,12 @@ Expr *parse_factor(Parser *p)
 Expr *parse_unary(Parser *p)
 {
     if (match(BANG, p) || match(MINUS, p)) {
-        Token op_tok = previous(p);
-        UnaryOp op = op_tok.type == BANG ? NOT : NEG; 
-        Expr *right = parse_unary(p);
+	Token op_tok = previous(p);
+	UnaryOp op = op_tok.type == BANG ? NOT : NEG; 
+	Expr *right = parse_unary(p);
 
-        if (right == NULL) return NULL;
-        return expr_unary(p->arena, op, op_tok, right);
+	if (right == NULL) return NULL;
+	return expr_unary(p->arena, op, op_tok, right);
     }
 
     return parse_primary(p);
@@ -125,61 +126,74 @@ Expr *parse_primary(Parser *p)
     if (match(TRUE, p)) return expr_bool(p->arena, previous(p), 1);
     if (match(TOK_NULL, p)) return new_expr(p->arena, EXPR_NULL, previous(p).span);
     if (match(INT, p)) {
-        Token token = previous(p);
-        long value = 0;
+	Token token = previous(p);
+	long value = 0;
 
-        if (!parse_long(token, &value)) {
-            diag_error(p->diag, &token.span, "invalid integer");
-            return NULL;
-        }
+	if (!parse_long(token, &value)) {
+	    diag_error(p->diag, &token.span, "invalid integer");
+	    return NULL;
+	}
 
-        return expr_int(p->arena, token, value);
+	return expr_int(p->arena, token, value);
     }
 
     if (match(FLOAT, p)) {
-        Token token = previous(p);
-        double value = 0;
+	Token token = previous(p);
+	double value = 0;
 
-        if (!parse_double(token, &value)) {
-            diag_error(p->diag, &token.span, "invalid float");
+	if (!parse_double(token, &value)) {
+	    diag_error(p->diag, &token.span, "invalid float");
 
-            return NULL;
-        }
+	    return NULL;
+	}
 
-        return expr_float(p->arena, token, value);
+	return expr_float(p->arena, token, value);
+    }
+
+    if (match(CHAR, p)) {	
+	Token token = previous(p);
+	char value;
+
+	if (!parse_char(token, &value)) {
+	    diag_error(p->diag, &token.span, "invalid char");
+
+	    return NULL;
+	}
+
+	return expr_char(p->arena, token, value); 
     }
 
     if (match(IDENTIFIER, p)) {
-        Expr *expr = expr_name(p->arena, previous(p));
+	Expr *expr = expr_name(p->arena, previous(p));
 
-        while (match(L_PAREN, p)) {
-            expr = finish_call(p, expr, previous(p));
+	while (match(L_PAREN, p)) {
+	    expr = finish_call(p, expr, previous(p));
 
-            if (expr == NULL) return NULL;
-        }
+	    if (expr == NULL) return NULL;
+	}
 
-        return expr;
+	return expr;
     }
 
     if (match(L_PAREN, p)) {
-        Expr *expr = parse_or(p);
+	Expr *expr = parse_or(p);
 
-        if (expr == NULL) return NULL;
-        if (!match(R_PAREN, p)) {
-            Token token = peek(p);
-            diag_error(p->diag, &token.span, "expected ')'");
+	if (expr == NULL) return NULL;
+	if (!match(R_PAREN, p)) {
+	    Token token = peek(p);
+	    diag_error(p->diag, &token.span, "expected ')'");
 
-            return NULL;
-        }
+	    return NULL;
+	}
 
-        return expr;
+	return expr;
     }
 
     {
-        Token token = peek(p);
-        diag_error(p->diag, &token.span, "expected expression");
+	Token token = peek(p);
+	diag_error(p->diag, &token.span, "expected expression");
 
-        return NULL;
+	return NULL;
     }
 }
 
@@ -189,30 +203,30 @@ static Expr *finish_call(Parser *p, Expr *called, Token paren)
     Arg **tail = &head;
 
     if (!check(R_PAREN, p)) {
-        do {
-            Arg *arg = arena_alloc(p->arena, sizeof(*arg));
+	do {
+	    Arg *arg = arena_alloc(p->arena, sizeof(*arg));
 
-            if (check(IDENTIFIER, p) && peek_next(p).type == EQUAL) {
-                Token name = advance(p);
-                advance(p);
+	    if (check(IDENTIFIER, p) && peek_next(p).type == EQUAL) {
+		Token name = advance(p);
+		advance(p);
 
-                arg->name = name.text;
-                arg->name_len = name.span.len;
-            }
+		arg->name = name.text;
+		arg->name_len = name.span.len;
+	    }
 
-            arg->value = parse_or(p);
-            if (arg->value == NULL) return NULL;
+	    arg->value = parse_or(p);
+	    if (arg->value == NULL) return NULL;
 
-            *tail = arg;
-            tail = &arg->next;
-        } while (match(COMMA, p));
+	    *tail = arg;
+	    tail = &arg->next;
+	} while (match(COMMA, p));
     }
 
     if (!match(R_PAREN, p)) {
-        Token token = peek(p);
-        diag_error(p->diag, &token.span, "expected ')'");
+	Token token = peek(p);
+	diag_error(p->diag, &token.span, "expected ')'");
 
-        return NULL;
+	return NULL;
     }
 
     return expr_call(p->arena, paren, called, head);
@@ -301,6 +315,33 @@ static int parse_double(Token token, double *out)
     value = strtod(buf, &end);
 
     if (end == buf || *end != '\0' || errno == ERANGE) return 0;
+
+    *out = value;
+    return 1;
+}
+
+static int parse_char(Token token, char *out)
+{
+    const char *s = token.text;
+    int len = token.span.len;
+    char value;
+
+    if (len < 3 || s[0] != '\'' || s[len - 1] != '\'') return 0;
+
+    if (s[1] != '\\') {
+	if (len != 3) return 0;
+	value = s[1];
+    } else {
+	if (len != 4) return 0;
+	switch (s[2]) {
+	    case '\\': value = '\\'; break;
+	    case '\'': value = '\''; break;
+	    case 'n':  value = '\n'; break;
+	    case 't':  value = '\t'; break;
+	    case '0':  value = '\0'; break;
+	    default:   return 0;
+	}
+    }
 
     *out = value;
     return 1;

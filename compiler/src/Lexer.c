@@ -20,6 +20,7 @@ static bool is_end(Lexer *lex);
 static Token make_token(Lexer *lex, TokenType type, int line, int col, size_t start);
 static Token number(Lexer *lex, size_t start, int line, int col);
 static Token string(Lexer *lex, size_t start, int line, int col);
+static Token character(Lexer *lex, size_t start, int line, int col);
 static Token fstring_piece(Lexer *lex);
 static Token identifier(Lexer *lex, size_t start, int line, int col);
 static bool consume_exponent(Lexer *lex);
@@ -188,6 +189,7 @@ Token lexer_next(Lexer *lex)
                 return make_token(lex, TOK_EOF, line, col, start);
             }
         case '"': return string(lex, start, line, col);
+        case '\'': return character(lex, start, line, col);
         default:
             if (is_digit(c)) {
                 return number(lex, start, line, col);
@@ -308,12 +310,100 @@ static Token string(Lexer *lex, size_t start, int line, int col)
     return make_token(lex, STRING, line, col, start);
 }
 
+static Token character(Lexer *lex, size_t start, int line, int col)
+{
+    int ok = 1;
+    char esc;
+    Span span;
+
+    if (is_end(lex) || peek_char(lex) == '\n') {
+        span = span_make(lex->file, line, col, 1);
+        diag_error(lex->diag, &span, "unterminated char");
+
+        return make_token(lex, CHAR, line, col, start);
+    }
+
+    if (peek_char(lex) == '\'') {
+        next_char(lex);
+        span = span_make(lex->file, line, col, (int)(lex->pos - start));
+        diag_error(lex->diag, &span, "invalid char");
+
+        return make_token(lex, CHAR, line, col, start);
+    }
+
+	if (peek_char(lex) == '\\') {
+		next_char(lex);
+
+		if (is_end(lex) || peek_char(lex) == '\n') {
+			span = span_make(lex->file, line, col, (int)(lex->pos - start));
+			diag_error(lex->diag, &span, "unterminated char");
+
+			return make_token(lex, CHAR, line, col, start);
+		}
+
+		esc = next_char(lex);
+		if (esc != '\\' 
+			&& esc != '\'' 
+			&& esc != 'n' 
+			&& esc != 't' 
+			&& esc != '0'
+		) {
+			ok = 0;
+		}
+		
+	} else {
+		next_char(lex);
+	}
+
+    if (peek_char(lex) != '\'') {
+        size_t saved_pos = lex->pos;
+        int saved_line = lex->line;
+        int saved_col = lex->col;
+        int closed = 0;
+
+        while (!is_end(lex) && peek_char(lex) != '\n') {
+            if (peek_char(lex) == '\'') {
+               closed = 1;
+                break;
+            }
+        
+			next_char(lex);
+        }
+
+        if (!closed) {
+            lex->pos = saved_pos;
+            lex->line = saved_line;
+            lex->col = saved_col;
+            
+			span = span_make(lex->file, line, col, (int)(lex->pos - start));
+            diag_error(lex->diag, &span, "unterminated char");
+        
+			return make_token(lex, CHAR, line, col, start);
+        }
+   
+		next_char(lex);
+        span = span_make(lex->file, line, col, (int)(lex->pos - start));
+        diag_error(lex->diag, &span, "invalid char");
+        
+		return make_token(lex, CHAR, line, col, start);
+    }
+
+    next_char(lex);
+    if (!ok) {
+        span = span_make(lex->file, line, col, (int)(lex->pos - start));
+        diag_error(lex->diag, &span, "invalid char");
+    }
+
+    return make_token(lex, CHAR, line, col, start);
+}
+
 static Token fstring_piece(Lexer *lex)
 {
     if (is_end(lex)) {
         Span span = span_make(lex->file, lex->line, lex->col, 1);
         diag_error(lex->diag, &span, "unterminated string");
         lex->fstring = 0;
+
         return make_token(lex, TOK_EOF, lex->line, lex->col, lex->pos);
     }
 
@@ -325,12 +415,14 @@ static Token fstring_piece(Lexer *lex)
     if (c == '"') {
         next_char(lex);
         lex->fstring = 0;
+
         return make_token(lex, FSTRING_END, line, col, start);
     }
 
     if (c == '{') {
         next_char(lex);
         lex->fstring_expr = 1;
+
         return make_token(lex, L_BRACE, line, col, start);
     }
 
@@ -342,6 +434,7 @@ static Token fstring_piece(Lexer *lex)
         Span span = span_make(lex->file, line, col, 1);
         diag_error(lex->diag, &span, "unterminated string");
         lex->fstring = 0;
+
         return make_token(lex, TOK_EOF, line, col, start);
     }
 
@@ -355,11 +448,13 @@ static Token identifier(Lexer *lex, size_t start, int line, int col)
     if (lex->pos - start == 1 && lex->src[start] == 'f' && peek_char(lex) == '"') {
         next_char(lex);
         lex->fstring = 1;
+		
         return make_token(lex, FSTRING_START, line, col, start);
     }
 
     TokenType type = IDENTIFIER;
     get_value(lex->src + start, lex->pos - start, &type);
+
     return make_token(lex, type, line, col, start);
 }
 
