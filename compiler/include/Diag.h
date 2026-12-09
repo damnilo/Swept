@@ -8,6 +8,8 @@
 typedef struct Diag 
 {
     size_t error_count;
+    const char *src;
+    size_t src_len;
 } Diag;
 
 

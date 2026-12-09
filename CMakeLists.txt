@@ -13,6 +13,8 @@ add_executable(swp
     compiler/src/Lexer.c
     compiler/src/Expressions.c
     compiler/src/Parser.c
+    compiler/src/Statements.c
+    compiler/src/Resolve.c
 )
 
 target_include_directories(swp PRIVATE compiler/include)
