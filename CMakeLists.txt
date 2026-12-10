@@ -15,6 +15,8 @@ add_executable(swp
     compiler/src/Parser.c
     compiler/src/Statements.c
     compiler/src/Resolve.c
+    compiler/src/Type.c
+    compiler/src/Codegen.c
 )
 
 target_include_directories(swp PRIVATE compiler/include)

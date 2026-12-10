@@ -5,10 +5,11 @@
 #include "Arena.h"
 #include "Diag.h"
 #include "Lexer.h"
-#include "TokenName.h"
 #include "Parser.h"
 #include "Statements.h"
 #include "Resolve.h"
+#include "Type.h"
+#include "Codegen.h"
 
 static char *read_file(Arena *arena, Diag *diag, const char *path, size_t *out_len)
 {
@@ -48,6 +49,49 @@ static char *read_file(Arena *arena, Diag *diag, const char *path, size_t *out_l
     return buf;
 }
 
+static char *output_path(Arena *arena, const char *path, const char *ext)
+{
+    const char *base = path;
+    const char *p;
+    size_t stem_len;
+    size_t ext_len;
+    char *out;
+
+    for (p = path; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+
+    stem_len = strlen(base);
+    if (stem_len >= 3 && base[stem_len - 3] == '.' &&
+        (base[stem_len - 2] == 's' || base[stem_len - 2] == 'S') &&
+        (base[stem_len - 1] == 'w' || base[stem_len - 1] == 'W')) {
+        stem_len -= 3;
+    }
+
+    ext_len = strlen(ext);
+    out = arena_alloc(arena, 6 + stem_len + ext_len + 1);
+    memcpy(out, "build\\", 6);
+    memcpy(out + 6, base, stem_len);
+    memcpy(out + 6 + stem_len, ext, ext_len + 1);
+    return out;
+}
+
+static char *gcc_command(Arena *arena, const char *exe_file, const char *c_file)
+{
+    const char *prefix = "gcc -o \"";
+    const char *mid = "\" \"";
+    const char *end = "\"";
+    size_t n = strlen(prefix) + strlen(exe_file) + strlen(mid) + strlen(c_file) + strlen(end);
+    char *out = arena_alloc(arena, n + 1);
+
+    memcpy(out, prefix, strlen(prefix));
+    memcpy(out + strlen(prefix), exe_file, strlen(exe_file));
+    memcpy(out + strlen(prefix) + strlen(exe_file), mid, strlen(mid));
+    memcpy(out + strlen(prefix) + strlen(exe_file) + strlen(mid), c_file, strlen(c_file));
+    memcpy(out + n - 1, end, 2);
+    return out;
+}
+
 static void compile_file(Arena *arena, Diag *diag, const char *path)
 {
     size_t length = 0;
@@ -69,10 +113,6 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
         ++count;
 
         if (diag->error_count > 0 || tok.type == TOK_EOF) break;
-
-        printf("%d:%d %s - ", tok.span.line, tok.span.col, token_name(tok.type));
-        fwrite(tok.text, 1, (size_t)tok.span.len, stdout);
-        fputc('\n', stdout);
     }
 
     if (diag->error_count > 0) return;
@@ -100,6 +140,33 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
     } 
 
 	resolve_program(program, arena, diag);
+    if (diag->error_count > 0) return;
+
+    check_program(program, arena, diag);
+    if (diag->error_count > 0) return;
+
+    {
+        char *c_file = output_path(arena, path, ".c");
+        char *exe_file = output_path(arena, path, ".exe");
+        char *command;
+        int status;
+        FILE *probe;
+
+        system("mkdir build >nul 2>&1");
+        if (!emit_program(program, c_file, diag)) return;
+
+        probe = _popen("where gcc.exe 2>nul", "r");
+        if (probe == NULL || fgetc(probe) == EOF) {
+            if (probe != NULL) _pclose(probe);
+            diag_error(diag, NULL, "gcc was not found");
+            return;
+        }
+        _pclose(probe);
+
+        command = gcc_command(arena, exe_file, c_file);
+        status = system(command);
+        if (status != 0) diag_error(diag, NULL, "gcc failed");
+    }
 }
 
 int main(int argc, char *argv[])
@@ -131,7 +198,20 @@ int main(int argc, char *argv[])
             diag_error(&diag, NULL, "expected a path to a .sw file");
             goto done;
         }
-        diag_error(&diag, NULL, "run not implemented yet");
+        compile_file(&arena, &diag, argv[2]);
+        if (diag.error_count == 0) {
+            char *exe_file = output_path(&arena, argv[2], ".exe");
+            char *command = arena_alloc(&arena, strlen(exe_file) + 3);
+            int status;
+
+            command[0] = '"';
+            memcpy(command + 1, exe_file, strlen(exe_file));
+            command[strlen(exe_file) + 1] = '"';
+            command[strlen(exe_file) + 2] = '\0';
+            status = system(command);
+            arena_free(&arena);
+            return status;
+        }
         goto done;
     }
 
