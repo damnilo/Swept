@@ -2,11 +2,34 @@
 
 #include <string.h>
 
-static struct Type type_int = { TYPE_INT };
-static struct Type type_float = { TYPE_FLOAT };
-static struct Type type_bool = { TYPE_BOOL };
-static struct Type type_char = { TYPE_CHAR };
-static struct Type type_null = { TYPE_NULL };
+static struct Type type_int = { TYPE_INT, NULL, NULL };
+static struct Type type_float = { TYPE_FLOAT, NULL, NULL };
+static struct Type type_bool = { TYPE_BOOL, NULL, NULL };
+static struct Type type_char = { TYPE_CHAR, NULL, NULL };
+static struct Type type_null = { TYPE_NULL, NULL, NULL };
+
+static struct Type *type_from_name(Token token, Diag *diag)
+{
+    if (token.span.len == 3 && memcmp(token.text, "int", 3) == 0) return &type_int;
+    if (token.span.len == 5 && memcmp(token.text, "float", 5) == 0) return &type_float;
+    if (token.span.len == 4 && memcmp(token.text, "bool", 4) == 0) return &type_bool;
+    if (token.span.len == 4 && memcmp(token.text, "char", 4) == 0) return &type_char;
+
+    diag_error(diag, &token.span, "unknown type");
+
+    return NULL;
+}
+
+static struct Type *type_func(struct Type *ret, Param *params, Arena *arena)
+{
+    struct Type *type = arena_alloc(arena, sizeof(*type));
+
+    type->kind = TYPE_FUNC;
+    type->ret = ret;
+    type->params = params;
+
+    return type;
+}
 
 static int same_type(struct Type *a, struct Type *b)
 {
@@ -83,8 +106,8 @@ static Binding *declare(Scope *scope, Token token, int is_const, struct Type *ty
 }
 
 static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag);
-static int check_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag);
-static int check_stmts(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag);
+static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *arena, Diag *diag);
+static int check_stmts(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *arena, Diag *diag);
 
 static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
 {
@@ -192,11 +215,141 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         return 1;
     }
 
+    if (expr->kind == EXPR_IF) {
+        if (check_expr(scope, expr->as.if_expr.cond, arena, diag) == 0) return 0;
+        if (check_expr(scope, expr->as.if_expr.then_expr, arena, diag) == 0) return 0;
+        if (check_expr(scope, expr->as.if_expr.else_expr, arena, diag) == 0) return 0;
+
+        if (expr->as.if_expr.cond->type != &type_bool) {
+            diag_error(diag, &expr->as.if_expr.cond->span, "expected bool");
+
+            return 0;
+        }
+
+        if (expr->as.if_expr.then_expr->type != expr->as.if_expr.else_expr->type) {
+            diag_error(diag, &expr->as.if_expr.else_expr->span, "type mismatch");
+
+            return 0;
+        }
+
+        expr->type = expr->as.if_expr.then_expr->type;
+
+        return 1;
+    }
+
+    if (expr->kind == EXPR_CALL) {
+        Expr *called;
+        Param *params;
+        Param *param;
+        Arg *arg;
+        int count;
+        int index;
+        int *seen;
+
+        if (check_expr(scope, expr->as.call.called, arena, diag) == 0) return 0;
+
+        called = expr->as.call.called;
+        if (called->type == NULL || called->type->kind != TYPE_FUNC) {
+            diag_error(diag, &called->span, "not a function");
+
+            return 0;
+        }
+
+        params = called->type->params;
+        count = 0;
+        for (param = params; param != NULL; param = param->next) count++;
+
+        seen = NULL;
+        if (count > 0) seen = arena_alloc(arena, (size_t)count * sizeof(*seen));
+
+        arg = expr->as.call.args;
+        param = params;
+        index = 0;
+
+        while (arg != NULL && arg->name_len == 0) {
+            if (param == NULL) {
+                diag_error(diag, &arg->value->span, "wrong number of arguments");
+
+                return 0;
+            }
+            if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
+            if (arg->value->type != param->type) {
+                diag_error(diag, &arg->value->span, "type mismatch");
+
+                return 0;
+            }
+
+            seen[index] = 1;
+            param = param->next;
+            arg = arg->next;
+            index++;
+        }
+
+        while (arg != NULL) {
+            Param *found = NULL;
+            int found_index = 0;
+
+            if (arg->name_len == 0) {
+                diag_error(diag, &arg->value->span, "positional argument after named argument");
+
+                return 0;
+            }
+
+            param = params;
+            while (param != NULL) {
+                if (same_name(param->name.text, param->name.span.len, arg->name, arg->name_len)) {
+                    found = param;
+                    break;
+                }
+
+                param = param->next;
+                found_index++;
+            }
+
+            if (found == NULL) {
+                diag_error(diag, &arg->value->span, "unknown argument");
+
+                return 0;
+            }
+            if (seen[found_index]) {
+                diag_error(diag, &arg->value->span, "wrong number of arguments");
+
+                return 0;
+            }
+            if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
+            if (arg->value->type != found->type) {
+                diag_error(diag, &arg->value->span, "type mismatch");
+
+                return 0;
+            }
+
+            seen[found_index] = 1;
+            arg = arg->next;
+        }
+
+        index = 0;
+        param = params;
+        while (param != NULL) {
+            if (!seen[index]) {
+                diag_error(diag, &called->span, "wrong number of arguments");
+
+                return 0;
+            }
+
+            param = param->next;
+            index++;
+        }
+
+        expr->type = called->type->ret;
+
+        return 1;
+    }
+
     diag_error(diag, &expr->span, "call is not supported yet");
     return 0;
 }
 
-static int check_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
+static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *arena, Diag *diag)
 {
     if (stmt->type == STMT_LET) {
         if (check_expr(scope, stmt->as.let.value, arena, diag) == 0) return 0;
@@ -219,6 +372,128 @@ static int check_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
         return 1;
     }
 
+    if (stmt->type == STMT_IF) {
+        if (check_expr(scope, stmt->as.if_stmt.cond, arena, diag) == 0) return 0;
+        if (stmt->as.if_stmt.cond->type != &type_bool) {
+            diag_error(diag, &stmt->as.if_stmt.cond->span, "expected bool");
+
+            return 0;
+        }
+        if (check_stmt(scope, stmt->as.if_stmt.then_branch, fn_ret, arena, diag) == 0) return 0;
+        if (stmt->as.if_stmt.else_branch != NULL) {
+            return check_stmt(scope, stmt->as.if_stmt.else_branch, fn_ret, arena, diag);
+        }
+
+        return 1;
+    }
+
+    if (stmt->type == STMT_WHILE) {
+        if (check_expr(scope, stmt->as.while_stmt.cond, arena, diag) == 0) return 0;
+        if (stmt->as.while_stmt.cond->type != &type_bool) {
+            diag_error(diag, &stmt->as.while_stmt.cond->span, "expected bool");
+
+            return 0;
+        }
+
+        return check_stmt(scope, stmt->as.while_stmt.body, fn_ret, arena, diag);
+    }
+
+    if (stmt->type == STMT_FOR) {
+        if (check_expr(scope, stmt->as.for_stmt.low, arena, diag) == 0) return 0;
+        if (check_expr(scope, stmt->as.for_stmt.high, arena, diag) == 0) return 0;
+
+        if (stmt->as.for_stmt.low->type != &type_int) {
+            diag_error(diag, &stmt->as.for_stmt.low->span, "expected int");
+
+            return 0;
+        }
+
+        if (stmt->as.for_stmt.high->type != &type_int) {
+            diag_error(diag, &stmt->as.for_stmt.high->span, "expected int");
+
+            return 0;
+        }
+
+        Scope inner;
+        inner.bindings = NULL;
+        inner.parent = scope;
+        declare(&inner, stmt->as.for_stmt.name, 0, &type_int, arena);
+        return check_stmt(&inner, stmt->as.for_stmt.body, fn_ret, arena, diag);
+    }
+
+    if (stmt->type == STMT_FUNC) {
+        Scope *global = scope;
+        Scope fn;
+        Param *param;
+        struct Type *fn_type;
+
+        while (global->parent != NULL) global = global->parent;
+
+        fn.bindings = NULL;
+        fn.parent = global;
+
+        param = stmt->as.func.params;
+        while (param != NULL) {
+            if (param->has_type == 1) {
+                param->type = type_from_name(param->type_name, diag);
+
+                if (param->type == NULL) return 0;
+            }
+
+            declare(&fn, param->name, 0, param->type, arena);
+            param = param->next;
+        }
+
+        if (stmt->as.func.has_ret == 1) {
+            stmt->as.func.ret = type_from_name(stmt->as.func.ret_name, diag);
+
+            if (stmt->as.func.ret == NULL) return 0;
+
+            fn_type = type_func(stmt->as.func.ret, stmt->as.func.params, arena);
+            declare(global, stmt->as.func.name, 1, fn_type, arena);
+
+            return check_stmt(&fn, stmt->as.func.body, &stmt->as.func.ret, arena, diag);
+        }
+
+        if (check_stmt(&fn, stmt->as.func.body, &stmt->as.func.ret, arena, diag) == 0) return 0;
+        if (stmt->as.func.ret == NULL) {
+            diag_error(diag, &stmt->as.func.name.span, "cannot infer type");
+
+            return 0;
+        }
+
+        fn_type = type_func(stmt->as.func.ret, stmt->as.func.params, arena);
+        declare(global, stmt->as.func.name, 1, fn_type, arena);
+
+        return 1;
+    }
+
+    if (stmt->type == STMT_RETURN) {
+        Expr *value;
+
+        if (fn_ret == NULL) {
+            diag_error(diag, &stmt->span, "return outside of function");
+
+            return 0;
+        }
+        if (check_expr(scope, stmt->as.return_stmt.value, arena, diag) == 0) return 0;
+
+        value = stmt->as.return_stmt.value;
+        if (*fn_ret == NULL) {
+            *fn_ret = value->type;
+
+            return 1;
+        }
+
+        if (value->type != *fn_ret) {
+            diag_error(diag, &value->span, "type mismatch");
+
+            return 0;
+        }
+
+        return 1;
+    }
+
     if (stmt->type == STMT_PRINT) {
         return check_expr(scope, stmt->as.print.expr, arena, diag);
     }
@@ -228,16 +503,16 @@ static int check_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
 
         inner.bindings = NULL;
         inner.parent = scope;
-        return check_stmts(&inner, stmt->as.block.body, arena, diag);
+        return check_stmts(&inner, stmt->as.block.body, fn_ret, arena, diag);
     }
 
     return 0;
 }
 
-static int check_stmts(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
+static int check_stmts(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *arena, Diag *diag)
 {
     while (stmt != NULL) {
-        if (check_stmt(scope, stmt, arena, diag) == 0) return 0;
+        if (check_stmt(scope, stmt, fn_ret, arena, diag) == 0) return 0;
 
         stmt = stmt->next;
     }
@@ -252,5 +527,5 @@ int check_program(Stmt *program, Arena *arena, Diag *diag)
     global.bindings = NULL;
     global.parent = NULL;
 
-    return check_stmts(&global, program, arena, diag);
+    return check_stmts(&global, program, NULL, arena, diag);
 }
