@@ -5,11 +5,14 @@
 #include "Statements.h"
 
 typedef enum TypeKind {
-    TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CHAR, TYPE_NULL
+    TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CHAR, TYPE_NULL,
+    TYPE_FUNC
 } TypeKind;
 
 struct Type {
     TypeKind kind;
+    struct Type *ret;
+    Param *params;
 };
 
 int check_program(Stmt *stmt, Arena *arena, Diag *diag);

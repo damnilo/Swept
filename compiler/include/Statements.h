@@ -11,13 +11,24 @@
 
 
 typedef enum StmtType {
-    STMT_LET, STMT_ASSIGN, STMT_PRINT, STMT_BLOCK
+    STMT_LET, STMT_ASSIGN, STMT_PRINT, STMT_BLOCK,
+    STMT_IF, STMT_WHILE, STMT_FOR, STMT_FOREACH,
+    STMT_FUNC, STMT_RETURN
 } StmtType;
 
 typedef struct Name Name;
 struct Name {
 	Token token;
 	Name *next;
+};
+
+typedef struct Param Param;
+struct Param {
+    Token name;
+    Token type_name;
+    int has_type;
+    struct Type *type;
+    Param *next;
 };
 
 typedef struct Stmt Stmt;
@@ -31,6 +42,12 @@ struct Stmt {
         struct { Expr *target; Expr *value; } assign;
         struct { Expr *expr; } print;
         struct { Stmt *body; } block;
+        struct { Expr *cond; Stmt *then_branch; Stmt *else_branch; } if_stmt;
+        struct { Expr *cond; Stmt *body; } while_stmt;
+        struct { Token name; Expr *low; Expr *high; Stmt *body; } for_stmt;
+        struct { Token name; Expr *seq; Stmt *body; } foreach_stmt;
+        struct { Token name; Param *params; int has_ret; Token ret_name; struct Type *ret; Stmt *body; } func;
+        struct { Expr *value; } return_stmt;
     } as;
 };
 

@@ -42,6 +42,16 @@ Expr *expr_char(Arena *arena, Token token, char value)
     return expr;
 }
 
+Expr *expr_if(Arena *arena, Token token, Expr *cond, Expr *then_expr, Expr *else_expr)
+{
+    Expr *expr = new_expr(arena, EXPR_IF, token.span);
+    expr->as.if_expr.cond = cond;
+    expr->as.if_expr.then_expr = then_expr;
+    expr->as.if_expr.else_expr = else_expr;
+
+    return expr;
+}
+
 Expr *expr_name(Arena *arena, Token token)
 {
     Expr *expr = new_expr(arena, EXPR_NAME, token.span);
