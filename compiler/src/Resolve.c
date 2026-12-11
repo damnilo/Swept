@@ -25,8 +25,8 @@ static Binding *lookup_here(Scope *scope, const char *text, int len);
 static Binding *lookup(Scope *scope, const char *text, int len);
 static int declare(Scope *scope, Token token, int is_const, Arena *arena, Diag *diag);
 static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag);
-static int resolve_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag);
-static int resolve_stmts(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag);
+static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Diag *diag);
+static int resolve_stmts(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Diag *diag);
 
 static Binding *lookup_here(Scope *scope, const char *text, int len)
 {
@@ -125,10 +125,17 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         return 1;
     }
 
+    if (expr->kind == EXPR_IF) {
+        if (resolve_expr(scope, expr->as.if_expr.cond, arena, diag) == 0) return 0;
+        if (resolve_expr(scope, expr->as.if_expr.then_expr, arena, diag) == 0) return 0;
+
+        return resolve_expr(scope, expr->as.if_expr.else_expr, arena, diag);
+    }
+    
     return 0;
 }
 
-static int resolve_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
+static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Diag *diag)
 {
     if (stmt->type == STMT_LET) {
         if (stmt->as.let.names->next != NULL) {
@@ -161,6 +168,80 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
         return resolve_expr(scope, stmt->as.assign.value, arena, diag);
     }
 
+    if (stmt->type == STMT_IF) {
+        if (resolve_expr(scope, stmt->as.if_stmt.cond, arena, diag) == 0) return 0;
+        if (resolve_stmt(scope, stmt->as.if_stmt.then_branch, in_func, arena, diag) == 0) return 0;
+        if (stmt->as.if_stmt.else_branch != NULL) {
+            if (resolve_stmt(scope, stmt->as.if_stmt.else_branch, in_func, arena, diag) == 0) return 0;
+        }
+
+        return 1;
+    }
+
+    if (stmt->type == STMT_WHILE) {
+        if (resolve_expr(scope, stmt->as.while_stmt.cond, arena, diag) == 0) return 0;
+
+        return resolve_stmt(scope, stmt->as.while_stmt.body, in_func, arena, diag);
+    }
+
+    if (stmt->type == STMT_FOR) {
+        Scope inner;
+
+        if (resolve_expr(scope, stmt->as.for_stmt.low, arena, diag) == 0) return 0;
+        if (resolve_expr(scope, stmt->as.for_stmt.high, arena, diag) == 0) return 0;
+
+        inner.bindings = NULL;
+        inner.parent = scope;
+
+        if (declare(&inner, stmt->as.for_stmt.name, 0, arena, diag) == 0) return 0;
+
+        return resolve_stmt(&inner, stmt->as.for_stmt.body, in_func, arena, diag);
+    }
+
+    if (stmt->type == STMT_FOREACH) {
+        diag_error(diag, &stmt->span, "foreach is not supported yet");
+        return 0;
+    }
+
+    if (stmt->type == STMT_FUNC) {
+        Scope *global = scope;
+        Scope fn;
+        Param *param;
+
+        while (global->parent != NULL) global = global->parent;
+
+        fn.bindings = NULL;
+        fn.parent = global;
+
+        param = stmt->as.func.params;
+
+        while (param != NULL) {
+            if (declare(&fn, param->name, 0, arena, diag) == 0) return 0;
+
+            param = param->next;
+        }
+
+        if (stmt->as.func.has_ret == 1) {
+            if (declare(global, stmt->as.func.name, 1, arena, diag) == 0) return 0;
+
+            return resolve_stmt(&fn, stmt->as.func.body, 1, arena, diag);
+        }
+
+        if (resolve_stmt(&fn, stmt->as.func.body, 1, arena, diag) == 0) return 0;
+
+        return declare(global, stmt->as.func.name, 1, arena, diag);
+    }
+
+    if (stmt->type == STMT_RETURN) {
+        if (in_func == 0) {
+            diag_error(diag, &stmt->span, "return outside of function");
+
+            return 0;
+        }
+
+        return resolve_expr(scope, stmt->as.return_stmt.value, arena, diag);
+    }
+
     if (stmt->type == STMT_PRINT) {
         return resolve_expr(scope, stmt->as.print.expr, arena, diag);
     }
@@ -171,16 +252,16 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
         inner.bindings = NULL;
         inner.parent = scope;
 
-        return resolve_stmts(&inner, stmt->as.block.body, arena, diag);
+        return resolve_stmts(&inner, stmt->as.block.body, in_func, arena, diag);
     }
 
     return 0;
 }
 
-static int resolve_stmts(Scope *scope, Stmt *stmt, Arena *arena, Diag *diag)
+static int resolve_stmts(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Diag *diag)
 {
     while (stmt != NULL) {
-        if (resolve_stmt(scope, stmt, arena, diag) == 0) return 0;
+        if (resolve_stmt(scope, stmt, in_func, arena, diag) == 0) return 0;
 
         stmt = stmt->next;
     }
@@ -195,5 +276,5 @@ int resolve_program(Stmt *program, Arena *arena, Diag *diag)
 	global.bindings = NULL;
 	global.parent = NULL;
 
-	return resolve_stmts(&global, program, arena, diag);
+	return resolve_stmts(&global, program, 0, arena, diag);
 }
