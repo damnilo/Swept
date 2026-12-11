@@ -1,6 +1,22 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
+
+#ifdef _WIN32
+#define SWEPT_BUILD_DIR "build\\"
+#define SWEPT_EXE_EXT ".exe"
+#else
+#define SWEPT_BUILD_DIR "build/"
+#define SWEPT_EXE_EXT ""
+#endif
 
 #include "Arena.h"
 #include "Diag.h"
@@ -70,7 +86,7 @@ static char *output_path(Arena *arena, const char *path, const char *ext)
 
     ext_len = strlen(ext);
     out = arena_alloc(arena, 6 + stem_len + ext_len + 1);
-    memcpy(out, "build\\", 6);
+    memcpy(out, SWEPT_BUILD_DIR, 6);
     memcpy(out + 6, base, stem_len);
     memcpy(out + 6 + stem_len, ext, ext_len + 1);
     return out;
@@ -80,7 +96,7 @@ static char *gcc_command(Arena *arena, const char *exe_file, const char *c_file)
 {
     const char *prefix = "gcc -o \"";
     const char *mid = "\" \"";
-    const char *end = "\"";
+    const char *end = "\" -lm";
     size_t n = strlen(prefix) + strlen(exe_file) + strlen(mid) + strlen(c_file) + strlen(end);
     char *out = arena_alloc(arena, n + 1);
 
@@ -88,8 +104,26 @@ static char *gcc_command(Arena *arena, const char *exe_file, const char *c_file)
     memcpy(out + strlen(prefix), exe_file, strlen(exe_file));
     memcpy(out + strlen(prefix) + strlen(exe_file), mid, strlen(mid));
     memcpy(out + strlen(prefix) + strlen(exe_file) + strlen(mid), c_file, strlen(c_file));
-    memcpy(out + n - 1, end, 2);
+    memcpy(out + (n - strlen(end)), end, strlen(end) + 1);
     return out;
+}
+
+static void make_build_dir(void)
+{
+#ifdef _WIN32
+    system("mkdir build >nul 2>&1");
+#else
+    system("mkdir -p build >dev/null 2>&1");
+#endif
+}
+
+static int gcc_is_available(void)
+{
+#ifdef _WIN32
+    return system("where gcc.exe >nul 2>&1") == 0;
+#else 
+    return system("command -v gcc >/dev/null 2>&1") == 0;
+#endif
 }
 
 static void compile_file(Arena *arena, Diag *diag, const char *path)
@@ -147,21 +181,18 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
 
     {
         char *c_file = output_path(arena, path, ".c");
-        char *exe_file = output_path(arena, path, ".exe");
+        char *exe_file = output_path(arena, path, SWEPT_EXE_EXT);
         char *command;
         int status;
-        FILE *probe;
 
-        system("mkdir build >nul 2>&1");
+        make_build_dir();
         if (!emit_program(program, c_file, diag)) return;
 
-        probe = _popen("where gcc.exe 2>nul", "r");
-        if (probe == NULL || fgetc(probe) == EOF) {
-            if (probe != NULL) _pclose(probe);
+        if (!gcc_is_available()) {
             diag_error(diag, NULL, "gcc was not found");
+
             return;
         }
-        _pclose(probe);
 
         command = gcc_command(arena, exe_file, c_file);
         status = system(command);
@@ -194,25 +225,37 @@ int main(int argc, char *argv[])
     }
 
     if (strcmp(argv[1], "run") == 0) {
+        char *exe_file;
+        FILE *exe;
+        char *command;
+        int status;
+
         if (argc != 3) {
             diag_error(&diag, NULL, "expected a path to a .sw file");
             goto done;
         }
-        compile_file(&arena, &diag, argv[2]);
-        if (diag.error_count == 0) {
-            char *exe_file = output_path(&arena, argv[2], ".exe");
-            char *command = arena_alloc(&arena, strlen(exe_file) + 3);
-            int status;
 
-            command[0] = '"';
-            memcpy(command + 1, exe_file, strlen(exe_file));
-            command[strlen(exe_file) + 1] = '"';
-            command[strlen(exe_file) + 2] = '\0';
-            status = system(command);
-            arena_free(&arena);
-            return status;
+        exe_file = output_path(&arena, argv[2], SWEPT_EXE_EXT);
+        exe = fopen(exe_file, "rb");
+        if (exe == NULL) {
+            diag_error(&diag, NULL, "compile the file before running it");
+            goto done;
         }
-        goto done;
+        fclose(exe);
+
+        command = arena_alloc(&arena, strlen(exe_file) + 3);
+        command[0] = '"';
+        memcpy(command + 1, exe_file, strlen(exe_file));
+        command[strlen(exe_file) + 1] = '"';
+        command[strlen(exe_file) + 2] = '\0';
+        status = system(command);
+        arena_free(&arena);
+        #ifdef _WIN32
+        return status;
+        #else
+        if (status == -1 || !WIFEXITED(status)) return 1;
+        return WEXITSTATUS(status);
+        #endif
     }
 
     diag_error(&diag, NULL, "expected 'compile' or 'run'");
