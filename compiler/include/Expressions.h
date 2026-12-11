@@ -6,7 +6,7 @@
 
 typedef enum ExprType {
     EXPR_INT, EXPR_FLOAT, EXPR_BOOL, EXPR_CHAR, EXPR_NULL,
-    EXPR_NAME, EXPR_UNARY, EXPR_BINARY, EXPR_CALL
+    EXPR_NAME, EXPR_UNARY, EXPR_BINARY, EXPR_CALL, EXPR_IF
 } ExprType;
 
 typedef enum UnaryOp { NOT, NEG } UnaryOp;
@@ -42,6 +42,7 @@ struct Expr {
         struct { UnaryOp op; Expr *expr; } unary;
         struct { BinaryOp op; Expr *left; Expr *right; } binary;
         struct { Expr *called; Arg *args; } call;
+        struct { Expr *cond; Expr *then_expr; Expr *else_expr; } if_expr;
     } as;
 };
 
@@ -54,5 +55,6 @@ Expr *expr_name(Arena *arena, Token token);
 Expr *expr_binary(Arena *arena, BinaryOp op, Token token, Expr *left, Expr *right);
 Expr *expr_unary(Arena *arena, UnaryOp op, Token token, Expr *right);
 Expr *expr_call(Arena *arena, Token token, Expr *called, Arg *args);
+Expr *expr_if(Arena *arena, Token token, Expr *cond, Expr *then_expr, Expr *else_expr);
 
 #endif

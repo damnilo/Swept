@@ -3,6 +3,12 @@
 
 static Stmt *parse_stmt(Parser *p);
 static Stmt *parse_let(Parser *p);
+static Stmt *parse_if(Parser *p);
+static Stmt *parse_while(Parser *p);
+static Stmt *parse_for(Parser *p);
+static Stmt *parse_foreach(Parser *p);
+static Stmt *parse_func(Parser *p);
+static Stmt *parse_return(Parser *p);
 static Stmt *parse_block(Parser *p);
 static Stmt *parse_print(Parser *p);
 static Stmt *parse_assign(Parser *p);
@@ -38,6 +44,12 @@ static Stmt *parse_stmt(Parser *p)
 {
     if (match(LET, p) || match(CONST, p)) return parse_let(p);
     if (match(L_BRACE, p)) return parse_block(p);
+    if (match(IF, p)) return parse_if(p);
+    if (match(WHILE, p)) return parse_while(p);
+    if (match(FOR, p)) return parse_for(p);
+    if (match(FOR_EACH, p)) return parse_foreach(p);
+    if (match(FUNC, p)) return parse_func(p);
+    if (match(RETURN, p)) return parse_return(p);
     if (check(IDENTIFIER, p) && token_is(peek(p), "print") && peek_next(p).type == L_PAREN) {
         advance(p);
 
@@ -109,6 +121,204 @@ static Stmt *parse_block(Parser *p)
 
     stmt = new_stmt(p, STMT_BLOCK, open.span);
     stmt->as.block.body = body;
+
+    return stmt;
+}
+
+static Stmt *parse_if(Parser *p)
+{
+    Token keyword = previous(p);
+    Expr *cond;
+    Stmt *then_branch;
+    Stmt *else_branch = NULL;
+    Stmt *stmt;
+
+    cond = parse_or(p);
+    if (cond == NULL) return NULL;
+
+    if (!expect(p, L_BRACE, "expected '{'")) return NULL;
+
+    then_branch = parse_block(p);
+    if (then_branch == NULL) return NULL;
+
+    if (match(ELSE, p)) {
+        if (!match(L_BRACE, p)) {
+            Token t = peek(p);
+            diag_error(p->diag, &t.span, "expected '{'");
+
+            return NULL;
+        }
+
+        else_branch = parse_block(p);
+        if (else_branch == NULL) return NULL;
+
+    }
+
+    stmt = new_stmt(p, STMT_IF, keyword.span);
+    stmt->as.if_stmt.cond = cond;
+    stmt->as.if_stmt.then_branch = then_branch;
+    stmt->as.if_stmt.else_branch = else_branch;
+
+    return stmt;
+}
+
+static Stmt *parse_while(Parser *p)
+{
+    Token keyword = previous(p);
+    Expr *cond;
+    Stmt *block;
+    Stmt *stmt;
+
+    cond = parse_or(p);
+    if (cond == NULL) return NULL;
+
+    if (!expect(p, L_BRACE, "expected '{'")) return NULL;
+
+    block = parse_block(p);
+    if (block == NULL) return NULL;
+
+    stmt = new_stmt(p, STMT_WHILE, keyword.span);
+    stmt->as.while_stmt.cond = cond;
+    stmt->as.while_stmt.body = block;
+
+    return stmt;
+}
+
+static Stmt *parse_for(Parser *p) 
+{
+    Token keyword = previous(p);
+    Token name;
+    Expr *low;
+    Expr *high;
+    Stmt *block;
+    Stmt *stmt;
+
+    if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+    name = previous(p);
+
+    if (!expect(p, IN, "expected 'in'")) return NULL;
+
+    low = parse_or(p);
+    if (low == NULL) return NULL;
+    
+    if (!expect(p, DOT, "expected '..'")) return NULL;
+    if (!expect(p, DOT, "expected '..'")) return NULL;
+
+    high = parse_or(p);
+    if (high == NULL) return NULL;
+
+    if (!expect(p, L_BRACE, "expected '{'")) return NULL;
+
+    block = parse_block(p);
+    if (block == NULL) return NULL;
+
+    stmt = new_stmt(p, STMT_FOR, keyword.span);
+    stmt->as.for_stmt.name = name;
+    stmt->as.for_stmt.low = low;
+    stmt->as.for_stmt.high = high;
+    stmt->as.for_stmt.body = block;
+
+    return stmt;
+}
+
+static Stmt *parse_foreach(Parser *p)
+{
+    Token keyword = previous(p);
+    Token name;
+    Expr *seq;
+    Stmt *block;
+    Stmt *stmt;
+
+    if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+    name = previous(p);
+
+    if (!expect(p, IN, "expected 'in'")) return NULL;
+
+    seq = parse_or(p);
+    if (seq == NULL) return NULL;
+
+    if (!expect(p, L_BRACE, "expected '{'")) return NULL;
+
+    block = parse_block(p);
+    if (block == NULL) return NULL;
+
+    stmt = new_stmt(p, STMT_FOREACH, keyword.span);
+    stmt->as.foreach_stmt.name = name;
+    stmt->as.foreach_stmt.seq = seq;
+    stmt->as.foreach_stmt.body = block;
+
+    return stmt;
+}
+
+static Stmt *parse_func(Parser *p)
+{
+    Token keyword = previous(p);
+    Token name;
+    Param *head = NULL;
+    Param **tail = &head;
+    Stmt *body;
+    Stmt *stmt;
+
+    if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+    name = previous(p);
+
+    if (!expect(p, L_PAREN, "expected '('")) return NULL;
+   
+    if (!check(R_PAREN, p)) {
+        do {
+            Param *param;
+
+            if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+
+            param = arena_alloc(p->arena, sizeof(*param));
+            param->name = previous(p);
+
+            if (match(COLON, p)) {
+                if (!expect(p, IDENTIFIER, "expected type")) return NULL;
+
+                param->type_name = previous(p);
+                param->has_type = 1;
+            }
+
+            *tail = param;
+            tail = &param->next;
+        } while (match(COMMA, p));
+    }
+
+    if (!expect(p, R_PAREN, "expected ')'")) return NULL;
+
+    stmt = new_stmt(p, STMT_FUNC, keyword.span);
+    stmt->as.func.name = name;
+    stmt->as.func.params = head;
+
+    if (match(COLON, p)) {
+        if (!expect(p, IDENTIFIER, "expected type")) return NULL;
+
+        stmt->as.func.ret_name = previous(p);
+        stmt->as.func.has_ret = 1;
+    }
+
+    if (!expect(p, L_BRACE, "expected '{'")) return NULL;
+
+    body = parse_block(p);
+    if (body == NULL) return NULL;
+
+    stmt->as.func.body = body;
+    return stmt;
+}
+
+static Stmt *parse_return(Parser *p)
+{
+    Token keyword = previous(p);
+    Expr *value;
+    Stmt *stmt;
+
+    value = parse_or(p);
+    if (value == NULL) return NULL;
+    if (!expect(p, SEMICOLON, "expected ';'")) return NULL;
+
+    stmt = new_stmt(p, STMT_RETURN, keyword.span);
+    stmt->as.return_stmt.value = value;
 
     return stmt;
 }
