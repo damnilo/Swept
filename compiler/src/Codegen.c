@@ -74,6 +74,40 @@ static const char *c_op(BinaryOp op)
     return "||";
 }
 
+static int text_eq(const char *a, int a_len, const char *b, int b_len)
+{
+    int i;
+
+    if (a_len != b_len) return 0;
+
+    for (i = 0; i < a_len; i++) {
+        if (a[i] != b[i]) return 0;
+    }
+
+    return 1;
+}
+
+static Expr *call_arg(Arg *args, int index, Param *param)
+{
+    Arg *arg = args;
+    int seen = 0;
+
+    while (arg != NULL && arg->name_len == 0) {
+        if (seen == index) return arg->value;
+        seen++;
+        arg = arg->next;
+    }
+
+    while (arg != NULL) {
+        if (text_eq(arg->name, arg->name_len, param->name.text, param->name.span.len)) {
+            return arg->value;
+        }
+        arg = arg->next;
+    }
+
+    return NULL;
+}
+
 static void emit_expr(FILE *out, Expr *expr)
 {
     if (expr->kind == EXPR_INT) {
@@ -98,6 +132,52 @@ static void emit_expr(FILE *out, Expr *expr)
     }
     if (expr->kind == EXPR_NAME) {
         emit_name(out, expr->as.name.text, expr->as.name.len);
+        return;
+    }
+
+    if (expr->kind == EXPR_IF) {
+        fputs("(", out);
+        emit_expr(out, expr->as.if_expr.cond);
+        fputs(" ? ", out);
+        emit_expr(out, expr->as.if_expr.then_expr);
+        fputs(" : ", out);
+        emit_expr(out, expr->as.if_expr.else_expr);
+        fputs(")", out);
+
+        return;
+    }
+
+    if (expr->kind == EXPR_CALL) {
+        Expr *called = expr->as.call.called;
+        Arg *args = expr->as.call.args;
+        int first = 1;
+
+        emit_expr(out, called);
+        fputc('(', out);
+
+        if (called->type != NULL && called->type->kind == TYPE_FUNC) {
+            Param *param = called->type->params;
+            int index = 0;
+
+            while (param != NULL) {
+                Expr *value = call_arg(args, index, param);
+
+                if (!first) fputs(", ", out);
+                first = 0;
+                if (value != NULL) emit_expr(out, value);
+                param = param->next;
+                index++;
+            }
+        } else {
+            while (args != NULL) {
+                if (!first) fputs(", ", out);
+                first = 0;
+                emit_expr(out, args->value);
+                args = args->next;
+            }
+        }
+
+        fputc(')', out);
         return;
     }
 
@@ -151,7 +231,134 @@ static void emit_print(FILE *out, Expr *expr)
     }
 }
 
-static void emit_stmt(FILE *out, Stmt *stmt)
+static void emit_stmt(FILE *out, Stmt *stmt, Diag *diag);
+static void emit_stmts(FILE *out, Stmt *stmt, Diag *diag);
+
+typedef struct FuncNode FuncNode;
+struct FuncNode {
+    Stmt *func;
+    FuncNode *next;
+};
+
+typedef struct FuncList FuncList;
+struct FuncList {
+    FuncNode *head;
+    FuncNode **tail;
+};
+
+static void append(FuncList *list, Arena *arena, Stmt *stmt)
+{
+    FuncNode *node = arena_alloc(arena, sizeof(*node));
+
+    node->func = stmt;
+    node->next = NULL;
+    *list->tail = node;
+    list->tail = &node->next;
+}
+
+static void collect_list(Stmt *stmt, FuncList *list, Arena *arena);
+
+static void collect_one(Stmt *stmt, FuncList *list, Arena *arena)
+{
+    if (stmt->type == STMT_FUNC) {
+        append(list, arena, stmt);
+        collect_one(stmt->as.func.body, list, arena);
+        return;
+    }
+
+    if (stmt->type == STMT_BLOCK) {
+        collect_list(stmt->as.block.body, list, arena);
+        return;
+    }
+
+    if (stmt->type == STMT_IF) {
+        collect_one(stmt->as.if_stmt.then_branch, list, arena);
+        if (stmt->as.if_stmt.else_branch != NULL) {
+            collect_one(stmt->as.if_stmt.else_branch, list, arena);
+        }
+        return;
+    }
+
+    if (stmt->type == STMT_WHILE) {
+        collect_one(stmt->as.while_stmt.body, list, arena);
+        return;
+    }
+
+    if (stmt->type == STMT_FOR) {
+        collect_one(stmt->as.for_stmt.body, list, arena);
+        return;
+    }
+
+    if (stmt->type == STMT_FOREACH) {
+        collect_one(stmt->as.foreach_stmt.body, list, arena);
+        return;
+    }
+}
+
+static void collect_list(Stmt *stmt, FuncList *list, Arena *arena)
+{
+    while (stmt != NULL) {
+        collect_one(stmt, list, arena);
+        stmt = stmt->next;
+    }
+}
+
+static void collect_funcs(Stmt *program, FuncList *list, Arena *arena)
+{
+    list->head = NULL;
+    list->tail = &list->head;
+    collect_list(program, list, arena);
+}
+
+static int emit_signature(FILE *out, Stmt *stmt, Diag *diag)
+{
+    struct Type *ret = stmt->as.func.ret;
+    Param *param = stmt->as.func.params;
+
+    if (ret == NULL) fputs("void ", out);
+    else {
+        emit_type(out, ret);
+        fputc(' ', out);
+    }
+
+    emit_name(out, stmt->as.func.name.text, stmt->as.func.name.span.len);
+    fputc('(', out);
+
+    if (param == NULL) fputs("void", out);
+
+    while (param != NULL) {
+        if (param->type == NULL) {
+            diag_error(diag, &param->name.span, "cannot emit parameter");
+            return 0;
+        }
+
+        emit_type(out, param->type);
+        fputc(' ', out);
+        emit_name(out, param->name.text, param->name.span.len);
+        if (param->next != NULL) fputs(", ", out);
+        param = param->next;
+    }
+
+    fputc(')', out);
+    return 1;
+}
+
+static int emit_prototype(FILE *out, Stmt *stmt, Diag *diag)
+{
+    if (!emit_signature(out, stmt, diag)) return 0;
+    fputs(";\n", out);
+    return 1;
+}
+
+static int emit_function(FILE *out, Stmt *stmt, Diag *diag)
+{
+    if (!emit_signature(out, stmt, diag)) return 0;
+    fputc(' ', out);
+    emit_stmt(out, stmt->as.func.body, diag);
+    return 1;
+}
+
+static void emit_stmt(FILE *out, Stmt *stmt, Diag *diag)
 {
     if (stmt->type == STMT_LET) {
         if (stmt->as.let.is_const) fputs("const ", out);
@@ -174,26 +381,80 @@ static void emit_stmt(FILE *out, Stmt *stmt)
         return;
     }
 
+    if (stmt->type == STMT_IF) {
+        fputs("if (", out);
+        emit_expr(out, stmt->as.if_stmt.cond);
+        fputs(")\n", out);
+        emit_stmt(out, stmt->as.if_stmt.then_branch, diag);
+        if (stmt->as.if_stmt.else_branch != NULL) {
+            fputs("else\n", out);
+            emit_stmt(out, stmt->as.if_stmt.else_branch, diag);
+        }
+        return;
+    }
+
+    if (stmt->type == STMT_WHILE) {
+        fputs("while (", out);
+        emit_expr(out, stmt->as.while_stmt.cond);
+        fputs(")\n", out);
+        emit_stmt(out, stmt->as.while_stmt.body, diag);
+
+        return;
+    }
+
+    if (stmt->type == STMT_FOR) {
+        Token name = stmt->as.for_stmt.name;
+
+        fputs("for (int ", out);
+        emit_name(out, name.text, name.span.len);
+        fputs(" = ", out);
+        emit_expr(out, stmt->as.for_stmt.low);
+        fputs("; ", out);
+        emit_name(out, name.text, name.span.len);
+        fputs(" < ", out);
+        emit_expr(out, stmt->as.for_stmt.high);
+        fputs("; ", out);
+        emit_name(out, name.text, name.span.len);
+        fputs("++)\n", out);
+        emit_stmt(out, stmt->as.for_stmt.body, diag);
+        return;
+    }
+
+    if (stmt->type == STMT_RETURN) {
+        fputs("return ", out);
+        emit_expr(out, stmt->as.return_stmt.value);
+        fputs(";\n", out);
+        return;
+    }
+
     if (stmt->type == STMT_PRINT) {
         emit_print(out, stmt->as.print.expr);
         return;
     }
 
     if (stmt->type == STMT_BLOCK) {
-        Stmt *body = stmt->as.block.body;
-
         fputs("{\n", out);
-        while (body != NULL) {
-            emit_stmt(out, body);
-            body = body->next;
-        }
+        emit_stmts(out, stmt->as.block.body, diag);
         fputs("}\n", out);
+        return;
+    }
+
+    diag_error(diag, &stmt->span, "cannot emit statement");
+}
+
+static void emit_stmts(FILE *out, Stmt *stmt, Diag *diag)
+{
+    while (stmt != NULL) {
+        if (stmt->type != STMT_FUNC) emit_stmt(out, stmt, diag);
+        stmt = stmt->next;
     }
 }
 
-int emit_program(Stmt *program, const char *c_path, Diag *diag)
+int emit_program(Stmt *program, const char *c_path, Arena *arena, Diag *diag)
 {
     FILE *out = fopen(c_path, "w");
+    FuncList funcs;
+    FuncNode *node;
 
     if (out == NULL) {
         diag_error(diag, NULL, "cannot write '%s'", c_path);
@@ -201,14 +462,27 @@ int emit_program(Stmt *program, const char *c_path, Diag *diag)
     }
 
     fputs("#include <stdio.h>\n#include <math.h>\n\n", out);
-    fputs("int main(void)\n{\n", out);
+    collect_funcs(program, &funcs, arena);
 
-    while (program != NULL) {
-        emit_stmt(out, program);
-        program = program->next;
+    for (node = funcs.head; node != NULL; node = node->next) {
+        if (!emit_prototype(out, node->func, diag)) {
+            fclose(out);
+            return 0;
+        }
     }
 
+    if (funcs.head != NULL) fputc('\n', out);
+
+    for (node = funcs.head; node != NULL; node = node->next) {
+        if (!emit_function(out, node->func, diag)) {
+            fclose(out);
+            return 0;
+        }
+    }
+
+    fputs("int main(void)\n{\n", out);
+    emit_stmts(out, program, diag);
     fputs("return 0;\n}\n", out);
     fclose(out);
-    return 1;
+    return diag->error_count == 0;
 }

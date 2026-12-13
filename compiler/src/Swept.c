@@ -113,7 +113,7 @@ static void make_build_dir(void)
 #ifdef _WIN32
     system("mkdir build >nul 2>&1");
 #else
-    system("mkdir -p build >dev/null 2>&1");
+    system("mkdir -p build >/dev/null 2>&1");
 #endif
 }
 
@@ -186,7 +186,7 @@ static void compile_file(Arena *arena, Diag *diag, const char *path)
         int status;
 
         make_build_dir();
-        if (!emit_program(program, c_file, diag)) return;
+        if (!emit_program(program, c_file, arena, diag)) return;
 
         if (!gcc_is_available()) {
             diag_error(diag, NULL, "gcc was not found");
