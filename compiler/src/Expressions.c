@@ -61,6 +61,23 @@ Expr *expr_name(Arena *arena, Token token)
     return expr;
 }
 
+Expr *expr_string(Arena *arena, Token token)
+{
+    Expr *expr = new_expr(arena, EXPR_STRING, token.span);
+    expr->as.string_expr.text = token.text + 1;
+    expr->as.string_expr.len = token.span.len - 2;
+
+    return expr;
+}
+
+Expr *expr_fstring(Arena *arena, Token token, Piece *piece)
+{
+    Expr *expr = new_expr(arena, EXPR_FSTRING, token.span);
+    expr->as.fstring_expr.head = piece;
+
+    return expr;
+}
+
 Expr *expr_binary(Arena *arena, BinaryOp op, Token token, Expr *left, Expr *right)
 {
     Expr *expr = new_expr(arena, EXPR_BINARY, token.span);

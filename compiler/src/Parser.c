@@ -8,6 +8,7 @@
 static int parse_long(Token token, long *out);
 static int parse_double(Token token, double *out);
 static int parse_char(Token token, char *out);
+static Expr *parse_fstring(Parser *p);
 static Expr *finish_call(Parser *p, Expr *called, Token token);
 
 Expr *parse_or(Parser *p)
@@ -162,6 +163,10 @@ Expr *parse_primary(Parser *p)
 
         return expr_char(p->arena, token, value); 
     }
+
+    if (match(STRING, p)) return expr_string(p->arena, previous(p));
+
+    if (match(FSTRING_START, p)) return parse_fstring(p);
 
     if (match(IF, p)) {
         Token keyword = previous(p);
@@ -399,4 +404,56 @@ static int parse_char(Token token, char *out)
 
     *out = value;
     return 1;
+}
+
+static Expr *parse_fstring(Parser *p)
+{
+    Token start = previous(p);
+    Piece *head = NULL;
+    Piece **tail = &head;
+
+    while (!check(FSTRING_END, p) && !is_end(p)) {
+        if (match(FSTRING_TEXT, p)) {
+            Token token = previous(p);
+            Piece *piece = arena_alloc(p->arena, sizeof(*piece));
+
+            piece->text = token.text;
+            piece->len = token.span.len;
+
+            *tail = piece;
+            tail = &piece->next;
+        } else if (match(L_BRACE, p)) {
+            Expr *expr = parse_or(p);
+            Piece *piece;
+
+            if (expr == NULL) return NULL;
+
+            if (!match(R_BRACE, p)) {
+                Token token = peek(p);
+                diag_error(p->diag, &token.span, "expected '}'");
+
+                return NULL;
+            }
+
+            piece = arena_alloc(p->arena, sizeof(*piece));
+            piece->expr = expr;
+
+            *tail = piece;
+            tail = &piece->next;
+        } else {
+            Token token = peek(p);
+            diag_error(p->diag, &token.span, "expected string piece");
+
+            return NULL;
+        }
+    }
+
+    if (!match(FSTRING_END, p)) {
+        Token token = peek(p);
+        diag_error(p->diag, &token.span, "unterminated string");
+
+        return NULL;
+    }
+
+    return expr_fstring(p->arena, start, head);
 }
