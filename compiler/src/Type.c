@@ -7,6 +7,7 @@ static struct Type type_float = { TYPE_FLOAT, NULL, NULL };
 static struct Type type_bool = { TYPE_BOOL, NULL, NULL };
 static struct Type type_char = { TYPE_CHAR, NULL, NULL };
 static struct Type type_null = { TYPE_NULL, NULL, NULL };
+static struct Type type_string = { TYPE_STRING, NULL, NULL };
 
 static struct Type *type_from_name(Token token, Diag *diag)
 {
@@ -14,6 +15,7 @@ static struct Type *type_from_name(Token token, Diag *diag)
     if (token.span.len == 5 && memcmp(token.text, "float", 5) == 0) return &type_float;
     if (token.span.len == 4 && memcmp(token.text, "bool", 4) == 0) return &type_bool;
     if (token.span.len == 4 && memcmp(token.text, "char", 4) == 0) return &type_char;
+    if (token.span.len == 6 && memcmp(token.text, "string", 6) == 0) return &type_string;
 
     diag_error(diag, &token.span, "unknown type");
 
@@ -131,6 +133,40 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         expr->type = &type_null;
         return 1;
     }
+    if (expr->kind == EXPR_STRING) {
+        expr->type = &type_string;
+        return 1;
+    }
+
+    if (expr->kind == EXPR_FSTRING) {
+        Piece *piece = expr->as.fstring_expr.head;
+
+        while (piece != NULL) {
+            if (piece->expr != NULL) {
+                struct Type *hole;
+
+                if (check_expr(scope, piece->expr, arena, diag) == 0) return 0;
+
+                hole = piece->expr->type;
+                if (hole != &type_int 
+                    && hole != &type_float 
+                    && hole != &type_char
+                    && hole != &type_bool
+                    && hole != &type_string
+                ) {
+                    diag_error(diag, &piece->expr->span, "expected int, float, char, bool or string");
+
+                    return 0;
+                }
+            }
+
+            piece = piece->next;
+        }
+
+        expr->type = &type_string;
+
+        return 1;
+    }
 
     if (expr->kind == EXPR_NAME) {
         Binding *binding = lookup(scope, expr->as.name.text, expr->as.name.len);
@@ -177,6 +213,10 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         op = expr->as.binary.op;
 
         if (op == BIN_ADD || op == BIN_SUB || op == BIN_MUL || op == BIN_DIV || op == BIN_MOD) {
+            if (left == &type_string && right == &type_string && op == BIN_ADD) {
+                expr->type = &type_string;
+                return 1;
+            }
             if (!same_type(left, right) || !is_numeric(left)) {
                 diag_error(diag, &expr->span, "operands have different types");
                 return 0;
