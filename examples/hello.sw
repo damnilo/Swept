@@ -1,27 +1,69 @@
+func add(x: int, y: int): int {
+    return x + y;
+}
+
+func greet(who: string): string {
+    return "hi " + who;
+}
+
+func outer(x: int): int {
+    func inner(y: int): int {
+	return y + 1;
+    }
+
+    return inner(x);
+}
 
 let a = 'a';
 let b = 5 + 5 * 3;
-
 let c = 5;
+const scale = 2.5;
+let ok = true;
+let missing = null;
 
 print(a);
 print(b);
+print(c);
+print(scale);
+print(ok);
+print(!ok);
+print(missing);
+print(-b);
+print(b - c);
+print(b / c);
+print(b % 7);
+print(scale * 2.0);
+print(scale % 2.0);
+print(ok && false);
+print(ok || false);
+print(b == 20);
 
 if b < c {
-	print(c);
+    print(c);
 } else {
-	print(b);
+    print(b);
 }
 
-for i in 0..b {
-	c = c + i;
+let bigger = if b > c { b } else { c };
+print(bigger);
+
+let n = 0;
+while n < 3 {
+    n = n + 1;
 }
+print(n);
 
-print(c);
-
-func add(x: int, y:int): int {
-	return x + y;
+let sum = 0;
+for i in 0..4 {
+    sum = sum + i;
 }
+print(sum);
 
-let t = add(c, b);
-print(t);
+print(add(c, b));
+print(add(y = 3, x = 1));
+print(outer(4));
+print(greet("Ada"));
+
+let word = "voice";
+print("hello" + " " + word);
+print(f"n={b} ok={ok} ch={a} word={word} scale={scale}");

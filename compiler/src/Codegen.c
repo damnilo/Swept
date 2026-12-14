@@ -1,4 +1,5 @@
 #include "Codegen.h"
+#include "Runtime.h"
 
 #include <stdio.h>
 
@@ -48,6 +49,31 @@ static void emit_char(FILE *out, char c)
     fputc('\'', out);
 }
 
+static void emit_string(FILE *out, const char *text, int len)
+{
+    int i;
+
+    fputc('"', out);
+
+    for (i = 0; i < len; ++i) {
+        char c = text[i];
+
+        if (c == '\\' || c == '"') {
+            fputc('\\', out);
+            fputc(c, out);
+        } else if (c == '\n') {
+            fputs("\\n", out);
+        } else if (c == '\t') {
+            fputs("\\t", out);
+        } else if (c == '\0') {
+            fputs("\\0", out);
+        }
+        else fputc(c, out);
+    }
+
+    fputc('"', out);
+}
+
 static void emit_type(FILE *out, struct Type *type)
 {
     if (type->kind == TYPE_INT) fputs("int", out);
@@ -55,6 +81,7 @@ static void emit_type(FILE *out, struct Type *type)
     if (type->kind == TYPE_BOOL) fputs("_Bool", out);
     if (type->kind == TYPE_CHAR) fputs("char", out);
     if (type->kind == TYPE_NULL) fputs("int", out);
+    if (type->kind == TYPE_STRING) fputs("const char *", out);
 }
 
 static const char *c_op(BinaryOp op)
@@ -108,6 +135,8 @@ static Expr *call_arg(Arg *args, int index, Param *param)
     return NULL;
 }
 
+static void emit_pieces(FILE *out, Piece *piece);
+
 static void emit_expr(FILE *out, Expr *expr)
 {
     if (expr->kind == EXPR_INT) {
@@ -132,6 +161,15 @@ static void emit_expr(FILE *out, Expr *expr)
     }
     if (expr->kind == EXPR_NAME) {
         emit_name(out, expr->as.name.text, expr->as.name.len);
+        return;
+    }
+    if (expr->kind == EXPR_STRING) {
+        emit_string(out, expr->as.string_expr.text, expr->as.string_expr.len);
+        return;
+    }
+
+    if (expr->kind == EXPR_FSTRING) {
+        emit_pieces(out, expr->as.fstring_expr.head);
         return;
     }
 
@@ -189,6 +227,15 @@ static void emit_expr(FILE *out, Expr *expr)
     }
 
     if (expr->kind == EXPR_BINARY) {
+        if (expr->as.binary.op == BIN_ADD && expr->type->kind == TYPE_STRING) {
+            fputs("swept_concat(", out);
+            emit_expr(out, expr->as.binary.left);
+            fputs(", ", out);
+            emit_expr(out, expr->as.binary.right);
+            fputc(')', out);
+
+            return;
+        }
         if (expr->as.binary.op == BIN_MOD && expr->type->kind == TYPE_FLOAT) {
             fputs("fmodf(", out);
             emit_expr(out, expr->as.binary.left);
@@ -208,9 +255,78 @@ static void emit_expr(FILE *out, Expr *expr)
     }
 }
 
-static void emit_print(FILE *out, Expr *expr)
+static void emit_hole(FILE *out, Expr *expr)
 {
     if (expr->type->kind == TYPE_INT) {
+        fputs("swept_fmt_int(", out);
+        emit_expr(out, expr);
+        fputc(')', out);
+
+        return;
+    }
+    if (expr->type->kind == TYPE_FLOAT) {
+        fputs("swept_fmt_float(", out);
+        emit_expr(out, expr);
+        fputc(')', out);
+
+        return;
+    }
+    if (expr->type->kind == TYPE_CHAR) {
+        fputs("swept_fmt_char(", out);
+        emit_expr(out, expr);
+        fputc(')', out);
+
+        return;
+    }
+    if (expr->type->kind == TYPE_BOOL) {
+        fputs("swept_fmt_bool(", out);
+        emit_expr(out, expr);
+        fputc(')', out);
+
+        return;
+    }
+
+    emit_expr(out, expr);
+}
+
+static void emit_piece(FILE *out, Piece *piece)
+{
+    if (piece->expr != NULL) {
+        emit_hole(out, piece->expr);
+
+        return;
+    }
+
+    emit_string(out, piece->text, piece->len);
+}
+
+static void emit_pieces(FILE *out, Piece *piece)
+{
+    if (piece == NULL) {
+        fputs("\"\"", out);
+
+        return;
+    }
+    if (piece->next == NULL) {
+        emit_piece(out, piece);
+
+        return;
+    }
+
+    fputs("swept_concat(", out);
+    emit_piece(out, piece);
+    fputs(", ", out);
+    emit_pieces(out, piece->next);
+    fputc(')', out);
+}
+
+static void emit_print(FILE *out, Expr *expr)
+{
+    if (expr->type->kind == TYPE_STRING) {
+        fputs("printf(\"%s\\n\", ", out);
+        emit_expr(out, expr);
+        fputs(");\n", out);
+    } else if (expr->type->kind == TYPE_INT) {
         fputs("printf(\"%d\\n\", ", out);
         emit_expr(out, expr);
         fputs(");\n", out);
@@ -450,6 +566,7 @@ static void emit_stmts(FILE *out, Stmt *stmt, Diag *diag)
     }
 }
 
+
 int emit_program(Stmt *program, const char *c_path, Arena *arena, Diag *diag)
 {
     FILE *out = fopen(c_path, "w");
@@ -461,7 +578,13 @@ int emit_program(Stmt *program, const char *c_path, Arena *arena, Diag *diag)
         return 0;
     }
 
-    fputs("#include <stdio.h>\n#include <math.h>\n\n", out);
+    fputs("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\n", out);
+    if (!emit_runtime(out, diag)) {
+        fclose(out);
+
+        return 0;
+    }
+
     collect_funcs(program, &funcs, arena);
 
     for (node = funcs.head; node != NULL; node = node->next) {

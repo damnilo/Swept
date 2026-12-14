@@ -6,7 +6,7 @@
 
 typedef enum TypeKind {
     TYPE_INT, TYPE_FLOAT, TYPE_BOOL, TYPE_CHAR, TYPE_NULL,
-    TYPE_FUNC
+    TYPE_STRING, TYPE_FUNC
 } TypeKind;
 
 struct Type {

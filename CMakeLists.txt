@@ -17,9 +17,11 @@ add_executable(swp
     compiler/src/Resolve.c
     compiler/src/Type.c
     compiler/src/Codegen.c
+    compiler/src/Runtime.c
 )
 
 target_include_directories(swp PRIVATE compiler/include)
+target_compile_definitions(swp PRIVATE "SWEPT_RUNTIME=\"${CMAKE_SOURCE_DIR}/runtime/swept.c\"")
 
 if(MSVC)
     target_compile_options(swp PRIVATE /W4)
