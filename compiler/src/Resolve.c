@@ -83,7 +83,8 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         || expr->kind == EXPR_FLOAT
         || expr->kind == EXPR_BOOL
         || expr->kind == EXPR_CHAR
-        || expr->kind == EXPR_NULL) {
+        || expr->kind == EXPR_NULL
+        || expr->kind == EXPR_STRING) {
         return 1;
     }
 
@@ -131,7 +132,21 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
 
         return resolve_expr(scope, expr->as.if_expr.else_expr, arena, diag);
     }
-    
+
+    if (expr->kind == EXPR_FSTRING) {
+        Piece *piece = expr->as.fstring_expr.head;
+
+        while (piece != NULL) {
+            if (piece->expr != NULL) {
+                if (resolve_expr(scope, piece->expr, arena, diag) == 0) return 0;
+            }
+
+            piece = piece->next;
+        }
+
+        return 1;
+    }
+
     return 0;
 }
 
