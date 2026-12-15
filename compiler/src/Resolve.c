@@ -147,6 +147,18 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         return 1;
     }
 
+    if (expr->kind == EXPR_LIST) {
+        Item *item = expr->as.list_expr.item;
+
+        while (item != NULL) {
+            if (resolve_expr(scope, item->value, arena, diag) == 0) return 0;
+
+            item = item->next;
+        }
+
+        return 1;
+    }
+
     return 0;
 }
 
@@ -214,8 +226,16 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Dia
     }
 
     if (stmt->type == STMT_FOREACH) {
-        diag_error(diag, &stmt->span, "foreach is not supported yet");
-        return 0;
+        Scope inner;
+
+        if (resolve_expr(scope, stmt->as.foreach_stmt.seq, arena, diag) == 0) return 0;
+
+        inner.bindings = NULL;
+        inner.parent = scope;
+
+        if (declare(&inner, stmt->as.foreach_stmt.name, 0, arena, diag) == 0) return 0;
+
+        return resolve_stmt(&inner, stmt->as.foreach_stmt.body, in_func, arena, diag);
     }
 
     if (stmt->type == STMT_FUNC) {

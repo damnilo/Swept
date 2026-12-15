@@ -78,6 +78,14 @@ Expr *expr_fstring(Arena *arena, Token token, Piece *piece)
     return expr;
 }
 
+Expr *expr_list(Arena *arena, Token token, Item *item)
+{
+    Expr *expr = new_expr(arena, EXPR_LIST, token.span);
+    expr->as.list_expr.item = item;
+
+    return expr;
+}
+
 Expr *expr_binary(Arena *arena, BinaryOp op, Token token, Expr *left, Expr *right)
 {
     Expr *expr = new_expr(arena, EXPR_BINARY, token.span);

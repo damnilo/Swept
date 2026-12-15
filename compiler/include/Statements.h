@@ -22,10 +22,16 @@ struct Name {
 	Name *next;
 };
 
+typedef struct TypeName TypeName;
+struct TypeName {
+    Token name;
+    TypeName *elem;
+};
+
 typedef struct Param Param;
 struct Param {
     Token name;
-    Token type_name;
+    TypeName type_name;
     int has_type;
     struct Type *type;
     Param *next;
@@ -46,7 +52,7 @@ struct Stmt {
         struct { Expr *cond; Stmt *body; } while_stmt;
         struct { Token name; Expr *low; Expr *high; Stmt *body; } for_stmt;
         struct { Token name; Expr *seq; Stmt *body; } foreach_stmt;
-        struct { Token name; Param *params; int has_ret; Token ret_name; struct Type *ret; Stmt *body; } func;
+        struct { Token name; Param *params; int has_ret; TypeName ret_name; struct Type *ret; Stmt *body; } func;
         struct { Expr *value; } return_stmt;
     } as;
 };

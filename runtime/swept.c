@@ -53,3 +53,18 @@ static const char *swept_fmt_bool(int v)
     if (v) return "true";
     return "false";
 }
+
+typedef struct SweptList {
+    int count;
+    const void *items;
+} SweptList;
+
+static SweptList swept_list(int count, const void *items)
+{
+    SweptList list;
+
+    list.count = count;
+    list.items = items;
+
+    return list;
+}

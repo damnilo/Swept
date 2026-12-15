@@ -9,6 +9,7 @@ static int parse_long(Token token, long *out);
 static int parse_double(Token token, double *out);
 static int parse_char(Token token, char *out);
 static Expr *parse_fstring(Parser *p);
+static Expr *parse_list(Parser *p);
 static Expr *finish_call(Parser *p, Expr *called, Token token);
 
 Expr *parse_or(Parser *p)
@@ -167,6 +168,8 @@ Expr *parse_primary(Parser *p)
     if (match(STRING, p)) return expr_string(p->arena, previous(p));
 
     if (match(FSTRING_START, p)) return parse_fstring(p);
+
+    if (match(L_SQUARED, p)) return parse_list(p);
 
     if (match(IF, p)) {
         Token keyword = previous(p);
@@ -456,4 +459,35 @@ static Expr *parse_fstring(Parser *p)
     }
 
     return expr_fstring(p->arena, start, head);
+}
+
+static Expr *parse_list(Parser *p)
+{
+    Token start = previous(p);
+    Item *head = NULL;
+    Item **tail = &head;
+
+    if (!check(R_SQUARED, p)) {
+        do {
+            Expr *value = parse_or(p);
+            Item *item;
+
+            if (value == NULL) return NULL;
+
+            item = arena_alloc(p->arena, sizeof(*item));
+            item->value = value;
+
+            *tail = item;
+            tail = &item->next;
+        } while (match(COMMA, p));
+    }
+
+    if (!match(R_SQUARED, p)) {
+        Token token = peek(p);
+        diag_error(p->diag, &token.span, "expected ']'");
+
+        return NULL;
+    }
+
+    return expr_list(p->arena, start, head);
 }
