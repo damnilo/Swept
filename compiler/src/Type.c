@@ -2,12 +2,14 @@
 
 #include <string.h>
 
-static struct Type type_int = { TYPE_INT, NULL, NULL };
-static struct Type type_float = { TYPE_FLOAT, NULL, NULL };
-static struct Type type_bool = { TYPE_BOOL, NULL, NULL };
-static struct Type type_char = { TYPE_CHAR, NULL, NULL };
-static struct Type type_null = { TYPE_NULL, NULL, NULL };
-static struct Type type_string = { TYPE_STRING, NULL, NULL };
+static struct Type type_int = { TYPE_INT, NULL, NULL, NULL };
+static struct Type type_float = { TYPE_FLOAT, NULL, NULL, NULL };
+static struct Type type_bool = { TYPE_BOOL, NULL, NULL, NULL };
+static struct Type type_char = { TYPE_CHAR, NULL, NULL, NULL };
+static struct Type type_null = { TYPE_NULL, NULL, NULL, NULL };
+static struct Type type_string = { TYPE_STRING, NULL, NULL, NULL };
+
+static struct Type *type_list(struct Type *elem, Arena *arena);
 
 static struct Type *type_from_name(Token token, Diag *diag)
 {
@@ -22,6 +24,19 @@ static struct Type *type_from_name(Token token, Diag *diag)
     return NULL;
 }
 
+static struct Type *type_from_type_name(TypeName *name, Arena *arena, Diag *diag)
+{
+    if (name->elem != NULL) {
+        struct Type *elem = type_from_type_name(name->elem, arena, diag);
+
+        if (elem == NULL) return NULL;
+
+        return type_list(elem, arena);
+    }
+
+    return type_from_name(name->name, diag);
+}
+
 static struct Type *type_func(struct Type *ret, Param *params, Arena *arena)
 {
     struct Type *type = arena_alloc(arena, sizeof(*type));
@@ -33,9 +48,23 @@ static struct Type *type_func(struct Type *ret, Param *params, Arena *arena)
     return type;
 }
 
+static struct Type *type_list(struct Type *elem, Arena *arena)
+{
+    struct Type *type = arena_alloc(arena, sizeof(*type));
+    type->kind = TYPE_LIST;
+    type->elem = elem;
+
+    return type;
+}
+
 static int same_type(struct Type *a, struct Type *b)
 {
-    return a == b;
+    if (a == b) return 1;
+    if (a == NULL || b == NULL) return 0;
+    if (a->kind != b->kind) return 0;
+    if (a->kind == TYPE_LIST) return same_type(a->elem, b->elem);
+
+    return 0;
 }
 
 static int is_numeric(struct Type *t)
@@ -165,6 +194,36 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
 
         expr->type = &type_string;
 
+        return 1;
+    }
+
+    if (expr->kind == EXPR_LIST) {
+        Item *item = expr->as.list_expr.item;
+        struct Type *elem;
+
+        if (item == NULL) {
+            diag_error(diag, &expr->span, "cannot infer element type");
+
+            return 0;
+        }
+
+        if (check_expr(scope, item->value, arena, diag) == 0) return 0;
+
+        elem = item->value->type;
+        item = item->next;
+
+        while (item != NULL) {
+            if (check_expr(scope, item->value, arena, diag) == 0) return 0;
+            if (!same_type(item->value->type, elem)) {
+                diag_error(diag, &item->value->span, "type mismatch");
+
+                return 0;
+            }
+ 
+            item = item->next;
+        }
+
+        expr->type = type_list(elem, arena);
         return 1;
     }
 
@@ -313,7 +372,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
                 return 0;
             }
             if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
-            if (arg->value->type != param->type) {
+            if (!same_type(arg->value->type, param->type)) {
                 diag_error(diag, &arg->value->span, "type mismatch");
 
                 return 0;
@@ -461,6 +520,26 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
         return check_stmt(&inner, stmt->as.for_stmt.body, fn_ret, arena, diag);
     }
 
+    if (stmt->type == STMT_FOREACH) {
+        Scope inner;
+        struct Type *elem;
+
+        if (check_expr(scope, stmt->as.foreach_stmt.seq, arena, diag) == 0) return 0;
+        if (stmt->as.foreach_stmt.seq->type->kind != TYPE_LIST) {
+            diag_error(diag, &stmt->as.foreach_stmt.seq->span, "expected list");
+
+            return 0;
+        }
+
+        elem = stmt->as.foreach_stmt.seq->type->elem;
+        inner.bindings = NULL;
+        inner.parent = scope;
+
+        declare(&inner, stmt->as.foreach_stmt.name, 0, elem, arena);
+
+        return check_stmt(&inner, stmt->as.foreach_stmt.body, fn_ret, arena, diag);
+    }
+
     if (stmt->type == STMT_FUNC) {
         Scope *global = scope;
         Scope fn;
@@ -475,7 +554,7 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
         param = stmt->as.func.params;
         while (param != NULL) {
             if (param->has_type == 1) {
-                param->type = type_from_name(param->type_name, diag);
+                param->type = type_from_type_name(&param->type_name, arena, diag);
 
                 if (param->type == NULL) return 0;
             }
@@ -485,7 +564,7 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
         }
 
         if (stmt->as.func.has_ret == 1) {
-            stmt->as.func.ret = type_from_name(stmt->as.func.ret_name, diag);
+            stmt->as.func.ret = type_from_type_name(&stmt->as.func.ret_name, arena, diag);
 
             if (stmt->as.func.ret == NULL) return 0;
 
@@ -525,7 +604,7 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
             return 1;
         }
 
-        if (value->type != *fn_ret) {
+        if (!same_type(value->type, *fn_ret)) {
             diag_error(diag, &value->span, "type mismatch");
 
             return 0;

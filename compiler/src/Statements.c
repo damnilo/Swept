@@ -12,6 +12,7 @@ static Stmt *parse_return(Parser *p);
 static Stmt *parse_block(Parser *p);
 static Stmt *parse_print(Parser *p);
 static Stmt *parse_assign(Parser *p);
+static int parse_type(Parser *p, TypeName *type);
 static bool expect(Parser *p, TokenType type, const char *text);
 static bool token_is(Token token, const char *text);
 
@@ -274,9 +275,8 @@ static Stmt *parse_func(Parser *p)
             param->name = previous(p);
 
             if (match(COLON, p)) {
-                if (!expect(p, IDENTIFIER, "expected type")) return NULL;
+                if (!parse_type(p, &param->type_name)) return NULL;
 
-                param->type_name = previous(p);
                 param->has_type = 1;
             }
 
@@ -292,9 +292,8 @@ static Stmt *parse_func(Parser *p)
     stmt->as.func.params = head;
 
     if (match(COLON, p)) {
-        if (!expect(p, IDENTIFIER, "expected type")) return NULL;
+        if (!parse_type(p, &stmt->as.func.ret_name)) return NULL;
 
-        stmt->as.func.ret_name = previous(p);
         stmt->as.func.has_ret = 1;
     }
 
@@ -359,6 +358,25 @@ static Stmt *parse_assign(Parser *p)
     stmt->as.assign.value = value;
 
     return stmt;
+}
+
+static int parse_type(Parser *p, TypeName *type)
+{
+    if (!expect(p, IDENTIFIER, "expected type")) return 0;
+
+    type->name = previous(p);
+    type->elem = NULL;
+
+    if (!token_is(type->name, "list")) return 1;
+
+    if (!expect(p, L_SQUARED, "expected '['")) return 0;
+
+    type->elem = arena_alloc(p->arena, sizeof(*type->elem));
+    if (!parse_type(p, type->elem)) return 0;
+
+    if (!expect(p, R_SQUARED, "expected ']'")) return 0;
+
+    return 1;
 }
 
 static bool expect(Parser *p, TokenType type, const char *text)
