@@ -82,6 +82,7 @@ static void emit_type(FILE *out, struct Type *type)
     if (type->kind == TYPE_CHAR) fputs("char", out);
     if (type->kind == TYPE_NULL) fputs("int", out);
     if (type->kind == TYPE_STRING) fputs("const char *", out);
+    if (type->kind == TYPE_LIST) fputs("SweptList", out);
 }
 
 static const char *c_op(BinaryOp op)
@@ -136,6 +137,10 @@ static Expr *call_arg(Arg *args, int index, Param *param)
 }
 
 static void emit_pieces(FILE *out, Piece *piece);
+static void emit_list(FILE *out, Expr *item);
+static void emit_items(FILE *out, struct Type *elem);
+static void emit_list_items(FILE *out, struct Type *elem, int depth);
+static void emit_loaded(FILE *out, struct Type *elem, int depth);
 
 static void emit_expr(FILE *out, Expr *expr)
 {
@@ -167,9 +172,12 @@ static void emit_expr(FILE *out, Expr *expr)
         emit_string(out, expr->as.string_expr.text, expr->as.string_expr.len);
         return;
     }
-
     if (expr->kind == EXPR_FSTRING) {
         emit_pieces(out, expr->as.fstring_expr.head);
+        return;
+    }
+    if (expr->kind == EXPR_LIST) {
+        emit_list(out, expr);
         return;
     }
 
@@ -320,6 +328,107 @@ static void emit_pieces(FILE *out, Piece *piece)
     fputc(')', out);
 }
 
+static void emit_list(FILE *out, Expr *expr)
+{
+    Item *item = expr->as.list_expr.item;
+    int count = 0;
+    int first = 1;
+
+    while (item != NULL) {
+        count++;
+        item = item->next;
+    }
+
+    fprintf(out, "swept_list(%d, (", count);
+    emit_type(out, expr->type->elem);
+    fputs("[]){", out);
+
+    item = expr->as.list_expr.item;
+
+    while (item != NULL) {
+        if (!first) fputs(", ", out);
+        first = 0;
+        emit_expr(out, item->value);
+        item = item->next;
+    }
+
+    fputs("})", out);
+}
+
+static void emit_loaded(FILE *out, struct Type *elem, int depth)
+{
+    if (depth == 0) {
+        emit_items(out, elem);
+        return;
+    }
+
+    if (elem->kind == TYPE_STRING) {
+        fprintf(out, "((const char **)swept_sub%d.items)[swept_k%d]", depth-1, depth-1);
+        return;
+    }
+
+    fputs("((const ", out);
+    emit_type(out, elem);
+    fprintf(out, " *)swept_sub%d.items)[swept_k%d]", depth-1, depth-1);
+}
+
+static void emit_items(FILE *out, struct Type *elem)
+{
+    if (elem->kind == TYPE_STRING) {
+        fputs("((const char **)swept_seq.items)[swept_i]", out);
+        return;
+    }
+
+    fputs("((const ", out);
+    emit_type(out, elem);
+    fputs(" *)swept_seq.items)[swept_i]", out);
+}
+
+static void emit_list_items(FILE *out, struct Type *elem, int depth)
+{
+    if (elem->kind == TYPE_LIST) {
+        fprintf(out, "{\nSweptList swept_sub%d = ", depth);
+        emit_loaded(out, elem, depth);
+        fprintf(out, ";\nint swept_k%d;\nprintf(\"[\");\n", depth);
+        fprintf(out, "for (swept_k%d = 0; swept_k%d < swept_sub%d.count; swept_k%d++) {\n", depth, depth, depth, depth);
+        fprintf(out, "if (swept_k%d) printf(\", \");\n", depth);
+        emit_list_items(out, elem->elem, depth + 1);
+        fputs("}\nprintf(\"]\");\n}\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_INT) {
+        fputs("printf(\"%d\", ", out);
+        emit_loaded(out, elem, depth);
+        fputs(");\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_FLOAT) {
+        fputs("printf(\"%g\", ", out);
+        emit_loaded(out, elem, depth);
+        fputs(");\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_CHAR) {
+        fputs("printf(\"%c\", ", out);
+        emit_loaded(out, elem, depth);
+        fputs(");\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_STRING) {
+        fputs("printf(\"%s\", ", out);
+        emit_loaded(out, elem, depth);
+        fputs(");\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_BOOL) {
+        fputs("if (", out);
+        emit_loaded(out, elem, depth);
+        fputs(") printf(\"true\"); else printf(\"false\");\n", out);
+        return;
+    }
+    if (elem->kind == TYPE_NULL) fputs("printf(\"null\");\n", out);
+}
+
 static void emit_print(FILE *out, Expr *expr)
 {
     if (expr->type->kind == TYPE_STRING) {
@@ -344,6 +453,14 @@ static void emit_print(FILE *out, Expr *expr)
         fputs(");\n", out);
     } else if (expr->type->kind == TYPE_NULL) {
         fputs("printf(\"null\\n\");\n", out);
+    } else if (expr->type->kind == TYPE_LIST) {
+        fputs("{\nSweptList swept_seq = ", out);
+        emit_expr(out, expr);
+        fputs(";\nint swept_i;\nprintf(\"[\");\n", out);
+        fputs("for (swept_i = 0; swept_i < swept_seq.count; swept_i++) {\n", out);
+        fputs("if (swept_i) printf(\", \");\n", out);
+        emit_list_items(out, expr->type->elem, 0);
+        fputs("}\nprintf(\"]\\n\");\n}\n", out);
     }
 }
 
@@ -533,6 +650,34 @@ static void emit_stmt(FILE *out, Stmt *stmt, Diag *diag)
         emit_name(out, name.text, name.span.len);
         fputs("++)\n", out);
         emit_stmt(out, stmt->as.for_stmt.body, diag);
+        return;
+    }
+
+    if (stmt->type == STMT_FOREACH) {
+        struct Type *elem = stmt->as.foreach_stmt.seq->type->elem;
+        Token name = stmt->as.foreach_stmt.name;
+
+        fputs("{\nSweptList swept_seq = ", out);
+        emit_expr(out, stmt->as.foreach_stmt.seq);
+        fputs(";\nint swept_i;\n", out);
+        fputs("for (swept_i = 0; swept_i < swept_seq.count; swept_i++) {\n", out);
+        emit_type(out, elem);
+        fputc(' ', out);
+        emit_name(out, name.text, name.span.len);
+        fputs(" = ", out); 
+        emit_items(out, elem);
+        fputs(";\n", out);
+        emit_stmt(out, stmt->as.foreach_stmt.body, diag);
+
+        if (elem->kind == TYPE_STRING) {
+            fputs("((const char **)swept_seq.items)[swept_i] = ", out);
+        } else {
+            fputs("((", out);
+            emit_type(out, elem);
+            fputs(" *)swept_seq.items)[swept_i] = ", out);
+        }
+        emit_name(out, name.text, name.span.len);
+        fputs(";\n}\n}\n", out);
         return;
     }
 
