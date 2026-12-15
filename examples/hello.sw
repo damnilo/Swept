@@ -8,10 +8,29 @@ func greet(who: string): string {
 
 func outer(x: int): int {
     func inner(y: int): int {
-	return y + 1;
+	    return y + 1;
     }
 
     return inner(x);
+}
+
+func mul_list(x: int, xs: list[int]): list[int] {
+
+    foreach i in xs {
+        i = i * x;
+    }
+
+    return xs;
+}
+
+func mul_matrix(x: int, xs: list[list[int]]): list[list[int]] {
+    foreach i in xs {
+        foreach j in i {
+            j = j * x;
+        }
+    }
+
+    return xs;
 }
 
 let a = 'a';
@@ -67,3 +86,12 @@ print(greet("Ada"));
 let word = "voice";
 print("hello" + " " + word);
 print(f"n={b} ok={ok} ch={a} word={word} scale={scale}");
+
+let list = [1, 2, 3];
+let matrix = [[1, 2, 3], [2, 4, 6], [7, 8, 9]];
+
+print(list);
+print(matrix);
+
+print(mul_list(b, list));
+print(mul_matrix(b, matrix));
