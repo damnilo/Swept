@@ -83,6 +83,7 @@ static void emit_type(FILE *out, struct Type *type)
     if (type->kind == TYPE_NULL) fputs("int", out);
     if (type->kind == TYPE_STRING) fputs("const char *", out);
     if (type->kind == TYPE_LIST) fputs("SweptList", out);
+    if (type->kind == TYPE_TENSOR) fputs("SweptTensor", out);
 }
 
 static const char *c_op(BinaryOp op)
@@ -138,6 +139,7 @@ static Expr *call_arg(Arg *args, int index, Param *param)
 
 static void emit_pieces(FILE *out, Piece *piece);
 static void emit_list(FILE *out, Expr *item);
+static void emit_tensor(FILE *out, Expr *item);
 static void emit_items(FILE *out, struct Type *elem);
 static void emit_list_items(FILE *out, struct Type *elem, int depth);
 static void emit_loaded(FILE *out, struct Type *elem, int depth);
@@ -177,6 +179,10 @@ static void emit_expr(FILE *out, Expr *expr)
         return;
     }
     if (expr->kind == EXPR_LIST) {
+        if (expr->type->kind == TYPE_TENSOR) {
+            emit_tensor(out, expr);
+            return;
+        }
         emit_list(out, expr);
         return;
     }
@@ -355,6 +361,44 @@ static void emit_list(FILE *out, Expr *expr)
     fputs("})", out);
 }
 
+static void emit_tensor_data(FILE *out, Expr *expr, int *first)
+{
+    if (expr->kind == EXPR_LIST) {
+        Item *item = expr->as.list_expr.item;
+
+        while (item != NULL) {
+            emit_tensor_data(out, item->value, first);
+            item = item->next;
+        }
+
+        return;
+    }
+
+    if (!*first) fputs(", ", out);
+    *first = 0;
+
+    emit_expr(out, expr);
+}
+
+static void emit_tensor(FILE *out, Expr *expr)
+{
+    int i;
+    int count = 1;
+    int first = 1;
+
+    for (i = 0; i < expr->type->rank; i++) count *= expr->type->shape[i];
+
+    fprintf(out, "swept_tensor(%d, (int[]){", expr->type->rank);
+    for (i = 0; i < expr->type->rank; i++) {
+        if (i > 0) fputs(", ", out);
+        fprintf(out, "%d", expr->type->shape[i]);
+    }
+
+    fprintf(out, "}, %d, (float[]){", count);
+    emit_tensor_data(out, expr, &first);
+    fputs("})", out);
+}
+
 static void emit_loaded(FILE *out, struct Type *elem, int depth)
 {
     if (depth == 0) {
@@ -461,6 +505,10 @@ static void emit_print(FILE *out, Expr *expr)
         fputs("if (swept_i) printf(\", \");\n", out);
         emit_list_items(out, expr->type->elem, 0);
         fputs("}\nprintf(\"]\\n\");\n}\n", out);
+    } else if (expr->type->kind == TYPE_TENSOR) {
+        fputs("swept_print_tensor(", out);
+        emit_expr(out, expr);
+        fputs(");\n", out);
     }
 }
 
@@ -654,6 +702,47 @@ static void emit_stmt(FILE *out, Stmt *stmt, Diag *diag)
     }
 
     if (stmt->type == STMT_FOREACH) {
+        if (stmt->as.foreach_stmt.seq->type->kind == TYPE_TENSOR) {
+            Token name = stmt->as.foreach_stmt.name;
+
+            if (stmt->as.foreach_stmt.seq->type->rank == 1) {
+                fputs("{\nSweptTensor swept_tensor_seq = ", out);
+                emit_expr(out, stmt->as.foreach_stmt.seq);
+                fputs(";\nint swept_i;\n", out);
+                fputs("for (swept_i = 0; swept_i < swept_tensor_seq.count; swept_i++) {\n", out);
+                fputs("float ", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(" = ((const float*)swept_tensor_seq.data)[swept_i];\n", out);
+                emit_stmt(out, stmt->as.foreach_stmt.body, diag);
+                fputs("((float *)swept_tensor_seq.data)[swept_i] = ", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(";\n}\n}\n", out);
+
+                return;
+            } else {
+                fputs("{\nSweptTensor swept_tensor_seq = ", out);
+                emit_expr(out, stmt->as.foreach_stmt.seq);
+                fputs(";\nint swept_i;\n", out);
+                fputs("for (swept_i = 0; swept_i < swept_tensor_seq.shape[0]; swept_i++) {\n", out);
+                fputs("SweptTensor ", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(";\n", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(".rank = swept_tensor_seq.rank - 1;\n", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(".shape = swept_tensor_seq.shape + 1;\n", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(".count = swept_tensor_seq.count / swept_tensor_seq.shape[0];\n", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(".data = swept_tensor_seq.data + swept_i * ", out);
+                emit_name(out, name.text, name.span.len);
+                fputs(".count;\n", out);
+                emit_stmt(out, stmt->as.foreach_stmt.body, diag);
+                fputs("}\n}\n", out);
+
+                return;
+            }
+        }
         struct Type *elem = stmt->as.foreach_stmt.seq->type->elem;
         Token name = stmt->as.foreach_stmt.name;
 
