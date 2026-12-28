@@ -68,3 +68,49 @@ static SweptList swept_list(int count, const void *items)
 
     return list;
 }
+
+typedef struct SweptTensor {
+    int rank;
+    const int *shape;
+    int count;
+    const float *data;
+} SweptTensor;
+
+static SweptTensor swept_tensor(int rank, const int *shape, int count, const float *data)
+{
+    SweptTensor tensor;
+
+    tensor.rank = rank;
+    tensor.shape = shape;
+    tensor.count = count;
+    tensor.data = data;
+
+    return tensor;
+}
+
+static void swept_print_tensor_at(SweptTensor tensor, int axis, int offset)
+{
+    int i;
+    int stride = 1;
+    int dim;
+
+    if (axis == tensor.rank) {
+        printf("%g", tensor.data[offset]);
+        return;
+    }
+
+    for (dim = axis + 1; dim < tensor.rank; dim++) stride *= tensor.shape[dim];
+
+    printf("[");
+    for (i = 0; i < tensor.shape[axis]; i++) {
+        if (i) printf(", ");
+        swept_print_tensor_at(tensor, axis + 1, offset + i * stride);
+    }
+    printf("]");
+}
+
+static void swept_print_tensor(SweptTensor tensor)
+{
+    swept_print_tensor_at(tensor, 0, 0);
+    printf("\n");
+}

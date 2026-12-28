@@ -360,12 +360,51 @@ static Stmt *parse_assign(Parser *p)
     return stmt;
 }
 
+static int parse_dim(Parser *p, int *out)
+{
+    Token token;
+    int i;
+    int value = 0;
+
+    if (!expect(p, INT, "expected integer")) return 0;
+
+    token = previous(p);
+    for (i = 0; i < token.span.len; i++) {
+        value = value * 10 + (token.text[i] - '0');
+    }
+
+    *out = value;
+    return 1;
+}
+
 static int parse_type(Parser *p, TypeName *type)
 {
     if (!expect(p, IDENTIFIER, "expected type")) return 0;
 
     type->name = previous(p);
     type->elem = NULL;
+    type->dims = NULL;
+
+    if (token_is(type->name, "Tensor")) {
+        Dim *head = NULL;
+        Dim **tail = &head;
+
+        if (!expect(p, L_SQUARED, "expected '['")) return 0;
+
+        do {
+            Dim *dim = arena_alloc(p->arena, sizeof(*dim));
+
+            if (!parse_dim(p, &dim->value)) return 0;
+
+            *tail = dim;
+            tail = &dim->next;
+        } while (match(COMMA, p));
+
+        if (!expect(p, R_SQUARED, "expected ']'")) return 0;
+
+        type->dims = head;
+        return 1;
+    }
 
     if (!token_is(type->name, "list")) return 1;
 

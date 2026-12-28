@@ -14,7 +14,7 @@ func outer(x: int): int {
     return inner(x);
 }
 
-func mul_list(x: int, xs: list[int]): list[int] {
+func mul_list(x: float, xs: Tensor[3]): Tensor[3] {
 
     foreach i in xs {
         i = i * x;
@@ -23,7 +23,7 @@ func mul_list(x: int, xs: list[int]): list[int] {
     return xs;
 }
 
-func mul_matrix(x: int, xs: list[list[int]]): list[list[int]] {
+func mul_matrix(x: float, xs: Tensor[3, 3]): Tensor[3, 3] {
     foreach i in xs {
         foreach j in i {
             j = j * x;
@@ -93,5 +93,5 @@ let matrix = [[1, 2, 3], [2, 4, 6], [7, 8, 9]];
 print(list);
 print(matrix);
 
-print(mul_list(b, list));
-print(mul_matrix(b, matrix));
+print(mul_list(20.0, list));
+print(mul_matrix(20.0, matrix));

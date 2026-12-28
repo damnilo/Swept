@@ -10,6 +10,7 @@ static struct Type type_null = { TYPE_NULL, NULL, NULL, NULL };
 static struct Type type_string = { TYPE_STRING, NULL, NULL, NULL };
 
 static struct Type *type_list(struct Type *elem, Arena *arena);
+static struct Type *type_tensor(int rank, int *shape, Arena *arena);
 
 static struct Type *type_from_name(Token token, Diag *diag)
 {
@@ -26,6 +27,29 @@ static struct Type *type_from_name(Token token, Diag *diag)
 
 static struct Type *type_from_type_name(TypeName *name, Arena *arena, Diag *diag)
 {
+    if (name->dims != NULL) {
+        int rank = 0;
+        int *shape;
+        Dim *dim = name->dims;
+        int i = 0;
+
+        while (dim != NULL) {
+            rank++;
+            dim = dim->next;
+        }
+
+        shape = arena_alloc(arena, (size_t)rank * sizeof(*shape));
+        dim = name->dims;
+
+        while (dim != NULL) {
+            shape[i] = dim->value;
+            i++;
+            dim = dim->next;
+        }
+
+        return type_tensor(rank, shape, arena);
+    }
+
     if (name->elem != NULL) {
         struct Type *elem = type_from_type_name(name->elem, arena, diag);
 
@@ -57,12 +81,32 @@ static struct Type *type_list(struct Type *elem, Arena *arena)
     return type;
 }
 
+static struct Type *type_tensor(int rank, int *shape, Arena *arena)
+{
+    struct Type *type = arena_alloc(arena, sizeof(*type));
+    type->kind = TYPE_TENSOR;
+    type->rank = rank;
+    type->shape = shape;
+
+    return type;
+}
+
 static int same_type(struct Type *a, struct Type *b)
 {
     if (a == b) return 1;
     if (a == NULL || b == NULL) return 0;
     if (a->kind != b->kind) return 0;
     if (a->kind == TYPE_LIST) return same_type(a->elem, b->elem);
+    if (a->kind == TYPE_TENSOR) {
+        int i;
+
+        if (a->rank != b->rank) return 0;
+        for (i = 0; i < a->rank; i++) {
+            if (a->shape[i] != b->shape[i]) return 0;
+        }
+
+        return 1;
+    }
 
     return 0;
 }
@@ -134,6 +178,21 @@ static Binding *declare(Scope *scope, Token token, int is_const, struct Type *ty
     scope->bindings = binding;
 
     return binding;
+}
+
+static int is_number(struct Type *t)
+{
+    return t == &type_int || t == &type_float;
+}
+
+static int tensor_count(struct Type *type)
+{
+    int i;
+    int count = 1;
+
+    for (i = 0; i < type->rank; i++) count *= type->shape[i];
+
+    return count;
 }
 
 static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag);
@@ -214,13 +273,67 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
 
         while (item != NULL) {
             if (check_expr(scope, item->value, arena, diag) == 0) return 0;
-            if (!same_type(item->value->type, elem)) {
+            if (elem->kind == TYPE_TENSOR && item->value->type->kind == TYPE_TENSOR) {
+                if (!same_type(item->value->type, elem)) {
+                    diag_error(diag, &item->value->span, "shape mismatch");
+
+                    return 0;
+                }
+            } else if (!same_type(item->value->type, elem) && !(is_number(item->value->type) && is_number(elem))) {
                 diag_error(diag, &item->value->span, "type mismatch");
 
                 return 0;
             }
  
             item = item->next;
+        }
+
+        item = expr->as.list_expr.item;
+
+        if (is_number(item->value->type) || item->value->type->kind == TYPE_TENSOR) {
+            int rank;
+            int *shape;
+            int i;
+            Item *walk = item;
+
+            while (walk != NULL) {
+                if (walk->value->type->kind != TYPE_TENSOR && !is_number(walk->value->type)) {
+                    diag_error(diag, &walk->value->span, "type mismatch");
+
+                    return 0;
+                }
+                if (walk != item && is_number(item->value->type) && !is_number(walk->value->type)) {
+                    diag_error(diag, &walk->value->span, "type mismatch");
+
+                    return 0;
+                }
+                if (walk != item && !is_number(item->value->type) && !same_type(walk->value->type, item->value->type)) {
+                    diag_error(diag, &walk->value->span, "shape mismatch");
+
+                    return 0;
+                }
+
+                walk = walk->next;
+            }
+
+            if (is_number(item->value->type)) rank = 1;
+            else rank = item->value->type->rank + 1;
+
+            shape = arena_alloc(arena, (size_t)rank * sizeof(*shape));
+            shape[0] = 0;
+            walk = item;
+
+            while (walk != NULL) {
+                shape[0]++;
+                walk = walk->next;
+            }
+
+            if (rank > 1) {
+                for (i = 1; i < rank; i++) shape[i] = item->value->type->shape[i-1];
+            }
+
+            expr->type = type_tensor(rank, shape, arena);
+            return 1;
         }
 
         expr->type = type_list(elem, arena);
@@ -416,7 +529,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
                 return 0;
             }
             if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
-            if (arg->value->type != found->type) {
+            if (!same_type(arg->value->type, found->type)) {
                 diag_error(diag, &arg->value->span, "type mismatch");
 
                 return 0;
@@ -525,6 +638,23 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
         struct Type *elem;
 
         if (check_expr(scope, stmt->as.foreach_stmt.seq, arena, diag) == 0) return 0;
+
+        if (stmt->as.foreach_stmt.seq->type->kind == TYPE_TENSOR) {
+            struct Type *seq = stmt->as.foreach_stmt.seq->type;
+            struct Type *elem;
+
+            if (seq->rank == 1) elem = &type_float;
+            else {
+                elem = type_tensor(seq->rank - 1, seq->shape + 1, arena);
+            }
+
+            inner.bindings = NULL;
+            inner.parent = scope;
+            declare(&inner, stmt->as.foreach_stmt.name, 0, elem, arena);
+
+            return check_stmt(&inner, stmt->as.foreach_stmt.body, fn_ret, arena, diag);
+        }
+
         if (stmt->as.foreach_stmt.seq->type->kind != TYPE_LIST) {
             diag_error(diag, &stmt->as.foreach_stmt.seq->span, "expected list");
 
