@@ -22,10 +22,17 @@ struct Name {
 	Name *next;
 };
 
+typedef struct Dim Dim;
+struct Dim {
+    int value;
+    Dim *next;
+};
+
 typedef struct TypeName TypeName;
 struct TypeName {
     Token name;
     TypeName *elem;
+    Dim *dims;
 };
 
 typedef struct Param Param;
