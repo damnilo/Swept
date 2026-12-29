@@ -1,16 +1,48 @@
 #include "Type.h"
 
+#include <stdio.h>
 #include <string.h>
 
-static struct Type type_int = { TYPE_INT, NULL, NULL, NULL };
-static struct Type type_float = { TYPE_FLOAT, NULL, NULL, NULL };
-static struct Type type_bool = { TYPE_BOOL, NULL, NULL, NULL };
-static struct Type type_char = { TYPE_CHAR, NULL, NULL, NULL };
-static struct Type type_null = { TYPE_NULL, NULL, NULL, NULL };
-static struct Type type_string = { TYPE_STRING, NULL, NULL, NULL };
+static struct Type type_int = { TYPE_INT, NULL, NULL, NULL, 0, NULL};
+static struct Type type_float = { TYPE_FLOAT, NULL, NULL, NULL, 0, NULL};
+static struct Type type_bool = { TYPE_BOOL, NULL, NULL, NULL, 0, NULL};
+static struct Type type_char = { TYPE_CHAR, NULL, NULL, NULL, 0, NULL};
+static struct Type type_null = { TYPE_NULL, NULL, NULL, NULL, 0, NULL};
+static struct Type type_string = { TYPE_STRING, NULL, NULL, NULL, 0, NULL};
 
 static struct Type *type_list(struct Type *elem, Arena *arena);
 static struct Type *type_tensor(int rank, int *shape, Arena *arena);
+
+typedef struct ShapeName ShapeName;
+struct ShapeName {
+    Token name;
+    int id;
+    ShapeName *next;
+};
+
+static ShapeName *shapes = NULL;
+
+static int shape_id(Token name) 
+{
+    ShapeName *shape = shapes;
+
+    while (shape != NULL) {
+        if (shape->name.span.len == name.span.len && memcmp(shape->name.text, name.text, (size_t)name.span.len) == 0) return shape->id;
+
+        shape = shape->next;
+    }
+
+    return 0;
+}
+
+static Token shape_name(int id)
+{
+    ShapeName *shape = shapes;
+
+    while (shape->id != id) shape = shape->next;
+
+    return shape->name;
+}
 
 static struct Type *type_from_name(Token token, Diag *diag)
 {
@@ -183,6 +215,179 @@ static Binding *declare(Scope *scope, Token token, int is_const, struct Type *ty
 static int is_number(struct Type *t)
 {
     return t == &type_int || t == &type_float;
+}
+
+static int is_tensor(struct Type *t)
+{
+    return t != NULL && t->kind == TYPE_TENSOR;
+}
+
+static void shape_text(struct Type *type, char *buf, size_t size)
+{
+    size_t len = 0;
+    int i;
+
+    len += (size_t)snprintf(buf, size, "[");
+    for (i = 0; i < type->rank && len < size; i++) {
+        if (i > 0) len += (size_t)snprintf(buf + len, size - len, ", ");
+        if (len >= size) break;
+
+        if (type->shape[i] < 0) {
+            Token name = shape_name(type->shape[i]);
+
+            len += (size_t)snprintf(buf + len, size - len, "%.*s", name.span.len, name.text);
+        } else {
+            len += (size_t)snprintf(buf + len, size - len, "%d", type->shape[i]);
+        }
+    }
+
+    if (len < size) snprintf(buf + len, size - len, "]");
+}
+
+static int shape_error(Expr *expr, struct Type *left, struct Type *right, Diag *diag)
+{
+    char a[128];
+    char b[128];
+
+    shape_text(left, a, sizeof(a));
+    shape_text(right, b, sizeof(b));
+    diag_error(diag, &expr->span, "shape mismatch: %s and %s", a, b);
+
+    return 0;
+}
+
+typedef struct ShapeBind ShapeBind;
+struct ShapeBind {
+    int id;
+    int value;
+    ShapeBind *next;
+};
+
+static ShapeBind *find_bind(ShapeBind *binds, int id)
+{
+    while (binds != NULL) {
+        if (binds->id == id) return binds;
+
+        binds = binds->next;
+    }
+
+    return NULL;
+}
+
+static int match_type(struct Type *value, struct Type *param, ShapeBind **binds, Arena *arena)
+{
+    int i;
+
+    if (value == NULL || param == NULL) return same_type(value, param);
+
+    if (value->kind == TYPE_LIST && param->kind == TYPE_LIST) return match_type(value->elem, param->elem, binds, arena);
+
+    if (!is_tensor(value) || !is_tensor(param)) return same_type(value, param);
+    if (value->rank != param->rank) return 0;
+
+    for (i = 0; i < param->rank; i++) {
+        int want = param->shape[i];
+        int got = value->shape[i];
+        ShapeBind *bind;
+
+        if (want >= 0) {
+            if (want != got) return 0;
+            continue;
+        }
+
+        bind = find_bind(*binds, want);
+        if (bind != NULL) {
+            if (bind->value != got) return 0;
+            continue;
+        }
+
+        bind = arena_alloc(arena, sizeof(*bind));
+        bind->id = want;
+        bind->value = got;
+        bind->next = *binds;
+        *binds = bind;
+    }
+
+    return 1;
+}
+
+static int check_arg(Expr *value, struct Type *param, ShapeBind **binds, Arena *arena, Diag *diag)
+{
+    if (match_type(value->type, param, binds, arena)) return 1;
+
+    if (is_tensor(value->type) && is_tensor(param)) return shape_error(value, value->type, param, diag);
+
+    diag_error(diag, &value->span, "type mismatch");
+    return 0;
+}
+
+static int has_symbol(struct Type *type)
+{
+    int i;
+
+    if (type == NULL) return 0;
+    if (type->kind == TYPE_LIST) return has_symbol(type->elem);
+    if (!is_tensor(type)) return 0;
+
+    for (i = 0; i < type->rank; i++) {
+        if (type->shape[i] < 0) return 1;
+    }
+
+    return 0;
+}
+
+static struct Type *subst_type(struct Type *type, ShapeBind *binds, Arena *arena)
+{
+    int *shape;
+    int i;
+
+    if (!has_symbol(type)) return type;
+    if (type->kind == TYPE_LIST) return type_list(subst_type(type->elem, binds, arena), arena);
+
+    shape = arena_alloc(arena, (size_t)type->rank * sizeof(*shape));
+    for (i = 0; i < type->rank; i++) {
+        ShapeBind *bind = find_bind(binds, type->shape[i]);
+
+        shape[i] = bind != NULL ? bind->value : type->shape[i];
+    }
+
+    return type_tensor(type->rank, shape, arena);
+}
+
+static int type_uses(struct Type *type, int id)
+{
+    int i;
+
+    if (type == NULL) return 0;
+    if (type->kind == TYPE_LIST) return type_uses(type->elem, id);
+    if (!is_tensor(type)) return 0;
+
+    for (i = 0; i < type->rank; i++) {
+        if (type->shape[i] == id) return 1;
+    }
+
+    return 0;
+}
+
+static int check_ret_shapes(struct Type *ret, Param *params, Span *span, Diag *diag)
+{
+    ShapeName *shape;
+
+    for (shape = shapes; shape != NULL; shape = shape->next) {
+        Param *param = params;
+
+        if (!type_uses(ret, shape->id)) continue;
+
+        while (param != NULL && !type_uses(param->type, shape->id)) param = param->next;
+
+        if (param == NULL) {
+            diag_error(diag, span, "shape %.*s is not used by any parameter", shape->name.span.len, shape->name.text);
+
+            return 0;
+        }
+    }
+
+    return 1;
 }
 
 static int tensor_count(struct Type *type)
@@ -383,6 +588,50 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         left = expr->as.binary.left->type;
         right = expr->as.binary.right->type;
         op = expr->as.binary.op;
+
+        if (op == BIN_MATMUL) {
+            int *shape;
+
+            if (!is_tensor(left) || !is_tensor(right)) {
+                diag_error(diag, &expr->span, "expected tensor");
+
+                return 0;
+            }
+            if (left->rank != 2 || right->rank != 2) {
+                diag_error(diag, &expr->span, "expected 2D tensor");
+
+                return 0;
+            }
+            if (left->shape[1] != right->shape[0]) return shape_error(expr, left, right, diag);
+
+            shape = arena_alloc(arena, 2 * sizeof(*shape));
+            shape[0] = left->shape[0];
+            shape[1] = right->shape[1];
+
+            expr->type = type_tensor(2, shape, arena);
+            return 1;
+        }
+
+        if (op == BIN_ADD && (is_tensor(left) || is_tensor(right))) {
+            if (!is_tensor(left) || !is_tensor(right)) {
+                diag_error(diag, &expr->span, "expected tensor");
+
+                return 0;
+            }
+
+            if (same_type(left, right)) {
+                expr->type = left;
+
+                return 1;
+            }
+            if (left->rank == 2 && right->rank == 1 && left->shape[1] == right->shape[0]) {
+                expr->type = left;
+
+                return 1;
+            }
+
+            return shape_error(expr, left, right, diag);
+        }
 
         if (op == BIN_ADD || op == BIN_SUB || op == BIN_MUL || op == BIN_DIV || op == BIN_MOD) {
             if (left == &type_string && right == &type_string && op == BIN_ADD) {
