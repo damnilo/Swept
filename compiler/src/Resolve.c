@@ -12,6 +12,7 @@ struct Binding {
     const char *text;
     int len;
     int is_const;
+    int is_shape;
     Span span;
     Binding *next;
 };
@@ -97,6 +98,12 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
             return 0;
         }
 
+        if (binding->is_shape) {
+            diag_error(diag, &expr->span, "shape is not valid");
+
+            return 0;
+        }
+
         return 1;
     }
 
@@ -162,6 +169,29 @@ static int resolve_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
     return 0;
 }
 
+static int resolve_type_name(Scope *scope, TypeName *type, Diag *diag)
+{
+    Dim *dim = type->dims;
+
+    while (dim != NULL) {
+        if (dim->is_symbol) {
+            Binding *binding = lookup(scope, dim->name.text, dim->name.span.len);
+
+            if (binding == NULL || !binding->is_shape) {
+                diag_error(diag, &dim->name.span, "undeclared shape");
+
+                return 0;
+            }
+        }
+
+        dim = dim->next;
+    }
+
+    if (type->elem) return resolve_type_name(scope, type->elem, diag);
+
+    return 1;
+}
+
 static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Diag *diag)
 {
     if (stmt->type == STMT_LET) {
@@ -182,6 +212,12 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Dia
 
         if (binding == NULL) {
             diag_error(diag, &target->span, "undeclared name");
+
+            return 0;
+        }
+
+        if (binding->is_shape) {
+            diag_error(diag, &target->span, "shape is not a value");
 
             return 0;
         }
@@ -250,6 +286,12 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Dia
 
         param = stmt->as.func.params;
 
+        for (param = stmt->as.func.params; param != NULL; param = param->next) {
+            if (param->has_type && resolve_type_name(global, &param->type_name, diag) == 0) return 0;
+        }
+        if (stmt->as.func.has_ret && resolve_type_name(global, &stmt->as.func.ret_name, diag) == 0) return 0;
+
+        param = stmt->as.func.params;
         while (param != NULL) {
             if (declare(&fn, param->name, 0, arena, diag) == 0) return 0;
 
@@ -288,6 +330,20 @@ static int resolve_stmt(Scope *scope, Stmt *stmt, int in_func, Arena *arena, Dia
         inner.parent = scope;
 
         return resolve_stmts(&inner, stmt->as.block.body, in_func, arena, diag);
+    }
+
+    if (stmt->type == STMT_SHAPE) {
+        Token name = stmt->as.shape.name;
+
+        if (scope->parent != NULL) {
+            diag_error(diag, &stmt->span, "shape must be declared at top level");
+
+            return 0;
+        }
+        if (declare(scope, name, 1, arena, diag) == 0) return 0;
+
+        lookup_here(scope, name.text, name.span.len)->is_shape = 1;
+        return 1;
     }
 
     return 0;

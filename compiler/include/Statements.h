@@ -13,7 +13,7 @@
 typedef enum StmtType {
     STMT_LET, STMT_ASSIGN, STMT_PRINT, STMT_BLOCK,
     STMT_IF, STMT_WHILE, STMT_FOR, STMT_FOREACH,
-    STMT_FUNC, STMT_RETURN
+    STMT_FUNC, STMT_RETURN, STMT_SHAPE
 } StmtType;
 
 typedef struct Name Name;
@@ -25,6 +25,8 @@ struct Name {
 typedef struct Dim Dim;
 struct Dim {
     int value;
+    int is_symbol;
+    Token name;
     Dim *next;
 };
 
@@ -61,6 +63,7 @@ struct Stmt {
         struct { Token name; Expr *seq; Stmt *body; } foreach_stmt;
         struct { Token name; Param *params; int has_ret; TypeName ret_name; struct Type *ret; Stmt *body; } func;
         struct { Expr *value; } return_stmt;
+        struct { Token name; } shape;
     } as;
 };
 

@@ -12,6 +12,7 @@ static Stmt *parse_return(Parser *p);
 static Stmt *parse_block(Parser *p);
 static Stmt *parse_print(Parser *p);
 static Stmt *parse_assign(Parser *p);
+static Stmt *parse_shape(Parser *p);
 static int parse_type(Parser *p, TypeName *type);
 static bool expect(Parser *p, TokenType type, const char *text);
 static bool token_is(Token token, const char *text);
@@ -51,6 +52,7 @@ static Stmt *parse_stmt(Parser *p)
     if (match(FOR_EACH, p)) return parse_foreach(p);
     if (match(FUNC, p)) return parse_func(p);
     if (match(RETURN, p)) return parse_return(p);
+    if (match(SHAPE, p)) return parse_shape(p);
     if (check(IDENTIFIER, p) && token_is(peek(p), "print") && peek_next(p).type == L_PAREN) {
         advance(p);
 
@@ -360,20 +362,50 @@ static Stmt *parse_assign(Parser *p)
     return stmt;
 }
 
-static int parse_dim(Parser *p, int *out)
+static Stmt *parse_shape(Parser *p)
+{
+    Token keyword = previous(p);
+    Token name;
+    Stmt *stmt;
+
+    if (!expect(p, IDENTIFIER, "expected name")) return NULL;
+    name = previous(p);
+
+    if (!expect(p, SEMICOLON, "expected ';'")) return NULL;
+
+    stmt = new_stmt(p, STMT_SHAPE, keyword.span);
+    stmt->as.shape.name = name;
+
+    return stmt;
+}
+
+static int parse_dim(Parser *p, Dim *dim)
 {
     Token token;
     int i;
     int value = 0;
 
-    if (!expect(p, INT, "expected integer")) return 0;
+    if (match(IDENTIFIER, p)) {
+        dim->name = previous(p);
+        dim->is_symbol = 1;
+
+        return 1;
+    }
+
+    if (!expect(p, INT, "expected integer or shape")) return 0;
 
     token = previous(p);
     for (i = 0; i < token.span.len; i++) {
         value = value * 10 + (token.text[i] - '0');
     }
 
-    *out = value;
+    if (value == 0) {
+        diag_error(p->diag, &token.span, "dimension must be positive");
+
+        return 0;
+    }
+
+    dim->value = value;
     return 1;
 }
 
@@ -394,7 +426,7 @@ static int parse_type(Parser *p, TypeName *type)
         do {
             Dim *dim = arena_alloc(p->arena, sizeof(*dim));
 
-            if (!parse_dim(p, &dim->value)) return 0;
+            if (!parse_dim(p, dim)) return 0;
 
             *tail = dim;
             tail = &dim->next;

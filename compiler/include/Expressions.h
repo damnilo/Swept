@@ -13,7 +13,7 @@ typedef enum ExprType {
 typedef enum UnaryOp { NOT, NEG } UnaryOp;
 
 typedef enum BinaryOp {
-    BIN_ADD, BIN_SUB, BIN_MUL, BIN_DIV, BIN_MOD,
+    BIN_ADD, BIN_SUB, BIN_MUL, BIN_DIV, BIN_MOD, BIN_MATMUL,
     BIN_EQ, BIN_NEQ, BIN_LT, BIN_LEQ, BIN_GT, BIN_GEQ,
     BIN_AND, BIN_OR
 } BinaryOp;
