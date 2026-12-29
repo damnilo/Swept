@@ -92,12 +92,13 @@ Expr *parse_factor(Parser *p)
     Expr *left = parse_unary(p);
     if (left == NULL) return NULL;
 
-    while (match(STAR, p) || match(SLASH, p) || match(MOD, p)) {
+    while (match(STAR, p) || match(SLASH, p) || match(MOD, p) || match(MATMUL, p)) {
         Token op_tok = previous(p);
         BinaryOp op = BIN_MUL;
 
         if (op_tok.type == SLASH) op = BIN_DIV;
         else if (op_tok.type == MOD) op = BIN_MOD;
+        else if (op_tok.type == MATMUL) op = BIN_MATMUL;
 
         Expr *right = parse_unary(p);
 
