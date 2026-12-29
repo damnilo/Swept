@@ -74,7 +74,9 @@ static struct Type *type_from_type_name(TypeName *name, Arena *arena, Diag *diag
         dim = name->dims;
 
         while (dim != NULL) {
-            shape[i] = dim->value;
+            if (dim->is_symbol) shape[i] = shape_id(dim->name);
+            else shape[i] = dim->value;
+
             i++;
             dim = dim->next;
         }
@@ -706,6 +708,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
         int count;
         int index;
         int *seen;
+        ShapeBind *binds = NULL;
 
         if (check_expr(scope, expr->as.call.called, arena, diag) == 0) return 0;
 
@@ -734,11 +737,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
                 return 0;
             }
             if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
-            if (!same_type(arg->value->type, param->type)) {
-                diag_error(diag, &arg->value->span, "type mismatch");
-
-                return 0;
-            }
+            if (check_arg(arg->value, param->type, &binds, arena, diag) == 0) return 0;
 
             seen[index] = 1;
             param = param->next;
@@ -778,11 +777,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
                 return 0;
             }
             if (check_expr(scope, arg->value, arena, diag) == 0) return 0;
-            if (!same_type(arg->value->type, found->type)) {
-                diag_error(diag, &arg->value->span, "type mismatch");
-
-                return 0;
-            }
+            if (check_arg(arg->value, found->type, &binds, arena, diag) == 0) return 0;
 
             seen[found_index] = 1;
             arg = arg->next;
@@ -801,7 +796,7 @@ static int check_expr(Scope *scope, Expr *expr, Arena *arena, Diag *diag)
             index++;
         }
 
-        expr->type = called->type->ret;
+        expr->type = subst_type(called->type->ret, binds, arena);
 
         return 1;
     }
@@ -946,6 +941,7 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
             stmt->as.func.ret = type_from_type_name(&stmt->as.func.ret_name, arena, diag);
 
             if (stmt->as.func.ret == NULL) return 0;
+            if (check_ret_shapes(stmt->as.func.ret, stmt->as.func.params, &stmt->as.func.ret_name.name.span, diag) == 0) return 0;
 
             fn_type = type_func(stmt->as.func.ret, stmt->as.func.params, arena);
             declare(global, stmt->as.func.name, 1, fn_type, arena);
@@ -1004,6 +1000,17 @@ static int check_stmt(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *are
         return check_stmts(&inner, stmt->as.block.body, fn_ret, arena, diag);
     }
 
+    if (stmt->type == STMT_SHAPE) {
+        ShapeName *shape = arena_alloc(arena, sizeof(*shape));
+
+        shape->name = stmt->as.shape.name;
+        shape->id = shapes == NULL ? -1 : shapes->id - 1;
+        shape->next = shapes;
+        shapes = shape;
+
+        return 1;
+    }
+
     return 0;
 }
 
@@ -1020,6 +1027,7 @@ static int check_stmts(Scope *scope, Stmt *stmt, struct Type **fn_ret, Arena *ar
 
 int check_program(Stmt *program, Arena *arena, Diag *diag)
 {
+    shapes = NULL;
     Scope global;
 
     global.bindings = NULL;
