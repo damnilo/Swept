@@ -650,6 +650,7 @@ static int emit_function(FILE *out, Stmt *stmt, Diag *diag)
 
 static void emit_stmt(FILE *out, Stmt *stmt, Diag *diag)
 {
+    if (stmt->type == STMT_SHAPE) return;
     if (stmt->type == STMT_LET) {
         if (stmt->as.let.is_const) fputs("const ", out);
         emit_type(out, stmt->as.let.value->type);
