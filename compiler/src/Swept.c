@@ -96,7 +96,7 @@ static char *gcc_command(Arena *arena, const char *exe_file, const char *c_file)
 {
     const char *prefix = "gcc -o \"";
     const char *mid = "\" \"";
-    const char *end = "\" -lm";
+    const char *end = "\" -lopenblas -lm";
     size_t n = strlen(prefix) + strlen(exe_file) + strlen(mid) + strlen(c_file) + strlen(end);
     char *out = arena_alloc(arena, n + 1);
 

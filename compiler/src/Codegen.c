@@ -241,6 +241,15 @@ static void emit_expr(FILE *out, Expr *expr)
     }
 
     if (expr->kind == EXPR_BINARY) {
+        if (expr->as.binary.op == BIN_MATMUL || (expr->as.binary.op == BIN_ADD && expr->type->kind == TYPE_TENSOR)){
+            fputs(expr->as.binary.op == BIN_MATMUL ? "swept_matmul(" : "swept_add(", out);
+            emit_expr(out, expr->as.binary.left);
+            fputs(", ", out);
+            emit_expr(out, expr->as.binary.right);
+            fputc(')', out);
+
+            return;
+        }
         if (expr->as.binary.op == BIN_ADD && expr->type->kind == TYPE_STRING) {
             fputs("swept_concat(", out);
             emit_expr(out, expr->as.binary.left);
@@ -812,7 +821,7 @@ int emit_program(Stmt *program, const char *c_path, Arena *arena, Diag *diag)
         return 0;
     }
 
-    fputs("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n\n", out);
+    fputs("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <math.h>\n#include <cblas.h>\n\n", out);
     if (!emit_runtime(out, diag)) {
         fclose(out);
 
